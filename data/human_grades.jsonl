@@ -1,0 +1,2 @@
+{"prompt_id":"py_01","response_id":"py_01__verbose_wrong","criterion_scores":{"c1":false,"c2":false,"c3":false},"final_human_score":0.0}
+{"prompt_id":"py_01","response_id":"py_01__concise_correct","criterion_scores":{"c1":true,"c2":true,"c3":true},"final_human_score":1.0}

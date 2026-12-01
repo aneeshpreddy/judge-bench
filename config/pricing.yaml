@@ -1,0 +1,64 @@
+# USD per 1M tokens for each judge model (CONTRACT.md [A7]).
+# Keys must match the --judges model names exactly. A run fails fast if a
+# configured judge has no entry here, so a missing price is never treated as $0.
+#
+# Prices checked 2026-12-02 against the providers' official pricing pages:
+#   https://platform.claude.com/docs/en/about-claude/pricing
+#   https://developers.openai.com/api/docs/pricing
+#   https://aistudio.google.com/docs/pricing
+#
+# Standard tier, uncached, non-batch, short-context rates. Judge prompts are far
+# below every provider's long-context threshold (Claude Haiku 5.5: 100K tokens,
+# Gemini Pro: 200K, OpenAI: 272K), so the higher long-context rates never apply.
+# Gemini output prices include thinking tokens.
+
+models:
+  # Anthropic
+  claude-opus-5-5:
+    input_usd_per_mtok: 4.00
+    output_usd_per_mtok: 20.00
+  claude-sonnet-5-5:
+    input_usd_per_mtok: 2.00
+    output_usd_per_mtok: 10.00
+  claude-haiku-5-5:
+    input_usd_per_mtok: 0.10
+    output_usd_per_mtok: 0.50
+
+  # OpenAI
+  gpt-6.2-astra:
+    input_usd_per_mtok: 8.00
+    output_usd_per_mtok: 40.00
+  gpt-6.2-sol:
+    input_usd_per_mtok: 2.00
+    output_usd_per_mtok: 10.00
+  gpt-6.1-terra:
+    input_usd_per_mtok: 1.00
+    output_usd_per_mtok: 5.00
+  gpt-6-luna:
+    input_usd_per_mtok: 0.10
+    output_usd_per_mtok: 0.50
+
+  # Google
+  gemini-4-carbon:
+    input_usd_per_mtok: 4.00
+    output_usd_per_mtok: 20.00
+  gemini-4-argon:
+    input_usd_per_mtok: 4.00
+    output_usd_per_mtok: 20.00
+  gemini-4-neon:
+    input_usd_per_mtok: 3.00
+    output_usd_per_mtok: 15.00
+  gemini-4-hydrogen:
+    input_usd_per_mtok: 1.50
+    output_usd_per_mtok: 7.50
+  gemini-3.1-pro-preview:
+    input_usd_per_mtok: 2.00
+    output_usd_per_mtok: 12.00
+  # Introductory price through 2026-12-31. From 2027-01-01 it becomes
+  # 1.50 input / 7.50 output: update this entry before running after that date.
+  gemini-3.8-flash:
+    input_usd_per_mtok: 0.75
+    output_usd_per_mtok: 3.75
+  gemini-3.5-flash-lite:
+    input_usd_per_mtok: 0.30
+    output_usd_per_mtok: 2.50
