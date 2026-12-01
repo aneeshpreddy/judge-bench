@@ -27,7 +27,7 @@ from judge_bench.schemas import (
     PromptItem,
 )
 
-DATA = Path(__file__).resolve().parent.parent / "data"
+DATA = Path(__file__).resolve().parent / "fixtures"  # small, hand-checked data set
 CONFIG = Path(__file__).resolve().parent.parent / "config"
 
 
@@ -37,11 +37,11 @@ def write_lines(path: Path, rows: list[dict[str, Any]]) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Seed data
+# Fixture data
 # ---------------------------------------------------------------------------
 
 
-def test_seed_files_load_consistently(caplog: pytest.LogCaptureFixture) -> None:
+def test_fixture_files_load_consistently(caplog: pytest.LogCaptureFixture) -> None:
     prompts = load_prompts(DATA / "prompts.jsonl")
     responses = load_responses(DATA / "responses.jsonl", prompts)
     with caplog.at_level(logging.WARNING):
@@ -52,7 +52,7 @@ def test_seed_files_load_consistently(caplog: pytest.LogCaptureFixture) -> None:
     assert set(grades) == set(responses)
 
 
-def test_seed_token_counts_match_tokenizer() -> None:
+def test_fixture_token_counts_match_tokenizer() -> None:
     for response in read_jsonl(DATA / "responses.jsonl", ModelResponse):
         assert response.token_count == count_tokens(response.response_text)
 

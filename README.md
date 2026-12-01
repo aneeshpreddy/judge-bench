@@ -8,8 +8,8 @@ answer order (position bias), answer length (verbosity bias), and confidently wr
 answers (rubber-stamping). It compares three judging modes: a holistic 1–5 score, a
 decomposed pass/fail rubric, and pairwise A/B comparison.
 
-> **Status: work in progress.** Phase 1 (project skeleton, schemas, data loading) is
-> done. Providers, judges, metrics, and the CLI are stubs.
+> **Status: work in progress.** Phases 1–2 are done: schemas, provider layer, test
+> bank, response generation and human grading. Judges, metrics and the CLI come next.
 
 ## Install
 
@@ -21,23 +21,46 @@ uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 cp .env.example .env              # then add your API keys
 ```
 
+## Build the dataset
+
+```bash
+# 1. Verify every reference solution, then write data/prompts.jsonl (10 prompts).
+python scripts/seed_dataset.py
+
+# 2. Generate candidate answers: one per respondent model, plus a verbose_wrong and a
+#    concise_correct answer per prompt. Check the plan and cost first.
+python scripts/generate_responses.py --dry-run
+python scripts/generate_responses.py
+
+# 3. Grade every response blind, one key per rubric criterion (y/n). Resumable.
+python scripts/human_grade.py
+```
+
+API calls are cached in `.cache/`, so re-running generation only pays for what is
+missing. If grading shows that an adversarial answer didn't come out as intended, the
+grading tool prints the command that regenerates it.
+
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `CONTRACT.md` | The input/output data contract every file and command follows |
 | `data/` | `prompts.jsonl`, `responses.jsonl`, `human_grades.jsonl`; judge outputs go to `data/judge_outputs/` |
-| `config/pricing.yaml` | USD per 1M tokens for each judge model |
+| `config/pricing.yaml` | USD per 1M tokens for each model |
+| `scripts/` | `seed_dataset.py`, `generate_responses.py`, `human_grade.py` |
 | `src/judge_bench/schemas.py` | Pydantic v2 models and the shared rubric scoring function |
 | `src/judge_bench/dataio.py` | JSONL and YAML loading with cross-file checks |
-| `src/judge_bench/{providers,judges,metrics,cli}.py` | Stubs for later phases |
+| `src/judge_bench/providers.py` | Async Claude, OpenAI and Gemini client with retry, cache and cost tracking |
+| `src/judge_bench/generation.py` | Planning and generating normal and adversarial responses |
+| `src/judge_bench/grading.py` | The blind grading session behind `scripts/human_grade.py` |
+| `src/judge_bench/{judges,metrics,cli}.py` | Stubs for later phases |
 | `reports/` | Generated markdown tables and charts |
-| `tests/` | pytest suite |
+| `tests/` | pytest suite; `tests/fixtures/` holds a small hand-checked data set |
 
 ## Development
 
 ```bash
 pytest
 ruff check .
-mypy src
+mypy src scripts
 ```

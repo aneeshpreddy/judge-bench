@@ -74,12 +74,17 @@ def read_judge_records(path: Path) -> list[JudgeRecord]:
 
 
 def write_jsonl(path: Path, items: Iterable[BaseModel]) -> None:
-    """Write one `model_dump_json()` per line, creating parent directories."""
+    """Write one `model_dump_json()` per line, creating parent directories.
+
+    The file is replaced atomically, so a crash never leaves it half-written.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
         for item in items:
             f.write(item.model_dump_json())
             f.write("\n")
+    tmp.replace(path)
 
 
 def judge_output_path(out_dir: Path, judge_model: str, mode: JudgeMode) -> Path:
