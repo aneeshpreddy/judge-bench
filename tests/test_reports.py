@@ -60,11 +60,24 @@ def test_formatters() -> None:
     assert fmt_pair("12%", "10%") == "12% / 10%" and fmt_pair(MISSING, MISSING) == MISSING
 
 
+def section(text: str, heading: str) -> list[str]:
+    """The table rows (lines starting with "| `") under one ## heading."""
+    lines = text.splitlines()
+    start = lines.index(f"## {heading}")
+    rows: list[str] = []
+    for line in lines[start + 1 :]:
+        if line.startswith("## "):
+            break
+        if line.startswith("| `"):
+            rows.append(line)
+    return rows
+
+
 def test_markdown_table_has_one_row_per_summary() -> None:
     text = render_markdown(SUMMARIES, context())
-    rows = [line for line in text.splitlines() if line.startswith("| `")]
+    rows = section(text, "All metrics")
     assert len(rows) == 3
-    header = next(line for line in text.splitlines() if line.startswith("| Judge model"))
+    header = next(line for line in text.splitlines() if line.startswith("| Judge model | Mode |"))
     assert header.count("|") == len(COLUMNS) + 1
     holistic, decomposed, pairwise = rows
     assert "| 0.81 |" in holistic and "| 25% |" in holistic and "| $0.46 |" in holistic
@@ -72,6 +85,26 @@ def test_markdown_table_has_one_row_per_summary() -> None:
     assert "| 90% |" in pairwise and "| 12% / 10% |" in pairwise
     # [A6]: metrics that don't apply to a mode are shown as —
     assert pairwise.count(MISSING) >= 5 and holistic.count(MISSING) >= 3
+
+
+def test_holistic_vs_decomposed_table() -> None:
+    both = [*SUMMARIES, summary("gpt-b", "holistic", qwk=0.5, rubber_stamp_rate=0.4)]
+    rows = section(render_markdown(both, context()), "Holistic vs decomposed rubric")
+    claude, gpt = rows
+    assert claude.startswith("| `claude-a` | 0.81 / -0.10 | -0.91 |")
+    assert "| 25% / 0% |" in claude and "| 1 / 1 |" in claude
+    assert gpt.startswith(f"| `gpt-b` | 0.50 / {MISSING} | {MISSING} |")  # no decomposed run
+
+
+def test_pairwise_table() -> None:
+    (row,) = section(render_markdown(SUMMARIES, context()), "Pairwise judges (swap-augmented)")
+    assert row.startswith("| `claude-a` | 90% | 12% / 10% |")
+
+
+def test_mode_tables_are_omitted_without_those_modes() -> None:
+    pairwise_only = render_markdown([SUMMARIES[2]], context())
+    assert "## Holistic vs decomposed rubric" not in pairwise_only
+    assert "## Pairwise judges" not in render_markdown(SUMMARIES[:2], context())
 
 
 def test_markdown_embeds_charts_and_definitions() -> None:

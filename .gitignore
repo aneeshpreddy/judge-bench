@@ -17,11 +17,11 @@ htmlcov/
 # Secrets
 .env
 
-# judge-bench runtime output
+# judge-bench runtime output. The API cache stays local; judge outputs and the
+# generated report are committed so results can be checked without API keys.
 .cache/
-data/judge_outputs/
-reports/*
-!reports/.gitkeep
+.tiktoken-cache/
+reports/precheck.json
 
 # OS / editor
 .DS_Store

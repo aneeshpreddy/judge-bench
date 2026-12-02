@@ -790,14 +790,16 @@ async def _async_failure_not_cached(cls: Any) -> bool:
 
 
 async def _async_keys_in_parallel(cls: Any) -> bool:
+    # Three 0.2 s fetches: ~0.2 s if concurrent, >= 0.6 s if serialized. The 0.4 s
+    # threshold leaves wide margin for slow CI machines in both directions.
     async def slow(key: str) -> str:
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0.2)
         return key
 
     cache = cls(slow)
     started = time.perf_counter()
     await asyncio.gather(cache.get("a"), cache.get("b"), cache.get("c"))
-    return time.perf_counter() - started < 0.18
+    return time.perf_counter() - started < 0.4
 
 
 async def _async_survives_cancellation(cls: Any) -> bool:

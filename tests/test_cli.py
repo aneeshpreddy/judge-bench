@@ -207,6 +207,7 @@ def test_analyze_writes_the_report(workspace: FakeBackend) -> None:
     assert f"| `{JUDGE}` | holistic |" in report and f"| `{JUDGE}` | pairwise |" in report
     assert "—" in report  # metrics that don't apply to a mode
     # The fake judge always says 4/5, passes everything and picks slot A.
+    assert "## Holistic vs decomposed rubric" in report
     pairwise_row = next(line for line in report.splitlines() if "| pairwise |" in line)
     assert "100% / 100%" in pairwise_row  # flip rate
     holistic_row = next(line for line in report.splitlines() if "| holistic |" in line)

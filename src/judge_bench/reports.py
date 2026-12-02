@@ -161,6 +161,84 @@ def _warnings(summaries: Sequence[JudgeSummary], context: ReportContext) -> list
     return notes
 
 
+def _by_mode(summaries: Sequence[JudgeSummary]) -> dict[str, dict[str, JudgeSummary]]:
+    table: dict[str, dict[str, JudgeSummary]] = {}
+    for s in summaries:
+        table.setdefault(s.judge_model, {})[s.judge_mode] = s
+    return table
+
+
+def _side_by_side(
+    first: JudgeSummary | None, second: JudgeSummary | None, cell: Callable[[JudgeSummary], str]
+) -> str:
+    return fmt_pair(cell(first) if first else MISSING, cell(second) if second else MISSING)
+
+
+def _delta(first: float | None, second: float | None) -> str:
+    return MISSING if first is None or second is None else f"{second - first:+.2f}"
+
+
+def render_mode_comparison(summaries: Sequence[JudgeSummary]) -> list[str]:
+    """Holistic vs decomposed rubric, one row per judge model (cells are H / D)."""
+    rows: list[str] = []
+    for model, modes in _by_mode(summaries).items():
+        h, d = modes.get("holistic"), modes.get("decomposed")
+        if h is None and d is None:
+            continue
+        rows.append(
+            "| "
+            + " | ".join(
+                [
+                    f"`{model}`",
+                    _side_by_side(h, d, lambda s: fmt_number(s.qwk)),
+                    _delta(h.qwk if h else None, d.qwk if d else None),
+                    _side_by_side(h, d, lambda s: fmt_number(s.spearman)),
+                    _side_by_side(h, d, lambda s: fmt_rate(s.rubber_stamp_rate)),
+                    _side_by_side(h, d, lambda s: str(s.n_parse_errors)),
+                    _side_by_side(h, d, lambda s: fmt_usd(s.cost_per_100_evals_usd)),
+                ]
+            )
+            + " |"
+        )
+    if not rows:
+        return []
+    return [
+        "## Holistic vs decomposed rubric",
+        "",
+        "Each cell is *holistic / decomposed*. Δκ is decomposed minus holistic "
+        "(positive = the rubric agrees better with humans).",
+        "",
+        "| Judge model | QW κ | Δκ | Spearman ρ | Rubber-stamp | Parse failures "
+        "| Cost / 100 evals |",
+        "|---|---|---|---|---|---|---|",
+        *rows,
+        "",
+    ]
+
+
+def render_pairwise(summaries: Sequence[JudgeSummary]) -> list[str]:
+    """Pairwise judges with swap augmentation, one row per judge model."""
+    rows = [
+        f"| `{s.judge_model}` | {fmt_rate(s.pairwise_agreement)} | "
+        f"{fmt_pair(fmt_rate(s.flip_rate), fmt_rate(s.flip_rate_excluding_ties))} | "
+        f"{fmt_rate(s.verbose_beats_concise_rate)} | {s.n_matchups_both_orders or 0} | "
+        f"{fmt_usd(s.cost_per_100_evals_usd)} |"
+        for s in summaries
+        if s.judge_mode == "pairwise"
+    ]
+    if not rows:
+        return []
+    return [
+        "## Pairwise judges (swap-augmented)",
+        "",
+        "| Judge model | Agreement with human winner | Flip rate (all / no ties) | "
+        "Verbose beats concise | Matchups judged both ways | Cost / 100 evals |",
+        "|---|---|---|---|---|---|",
+        *rows,
+        "",
+    ]
+
+
 def render_markdown(summaries: Sequence[JudgeSummary], context: ReportContext) -> str:
     """The full benchmark_summary.md text."""
     lines = [
@@ -181,7 +259,9 @@ def render_markdown(summaries: Sequence[JudgeSummary], context: ReportContext) -
     for note in _warnings(summaries, context):
         lines.append(f"> **Note:** {note}")
         lines.append("")
-    lines += ["## Summary", ""]
+    lines += render_mode_comparison(summaries)
+    lines += render_pairwise(summaries)
+    lines += ["## All metrics", ""]
     if summaries:
         lines.append("| " + " | ".join(header for header, _ in COLUMNS) + " |")
         lines.append("|" + "|".join("---" for _ in COLUMNS) + "|")
