@@ -52,10 +52,42 @@ CRITERIA_PER_PROMPT = 5
 EXPECTED_DOMAINS = {"python_debugging": 4, "stem_math": 3, "sql": 3}
 
 
+Rows = dict[str, list[tuple[Any, ...]]]
+
+
+@dataclass(frozen=True)
+class PythonCheck:
+    """Objective check of a Python answer (used by scripts/precheck_responses.py)."""
+
+    needles: tuple[str, ...]  # the answer's code block must contain all of these
+    run: Callable[[str], list[str]]  # executes the code; returns names of failed checks
+    trace: tuple[tuple[str, str], ...] = ()  # (name, regex) the answer's text must match
+
+
+@dataclass(frozen=True)
+class SqlCheck:
+    schema: str
+    rows: Rows
+    expected: list[tuple[Any, ...]]
+
+    def run(self, query: str) -> list[tuple[Any, ...]]:
+        """Run a query on this prompt's fixture data in SQLite."""
+        return run_sql(self.schema, self.rows, query)
+
+
+@dataclass(frozen=True)
+class MathCheck:
+    answers: tuple[tuple[str, str], ...]  # (name, exact value that must appear)
+
+
+AnswerCheck = PythonCheck | SqlCheck | MathCheck
+
+
 @dataclass(frozen=True)
 class SeedPrompt:
     item: PromptItem
     verify: Callable[[], None]  # raises AssertionError if the reference is wrong
+    check: AnswerCheck  # how scripts/precheck_responses.py checks an answer
 
 
 def rubric(*criteria: tuple[str, bool]) -> list[RubricCriterion]:
@@ -83,6 +115,20 @@ def raises(exc_type: type[BaseException], fn: Callable[[], Any]) -> bool:
     except exc_type:
         return True
     return False
+
+
+def run_checks(named: dict[str, Callable[[], bool]]) -> list[str]:
+    """Run named boolean checks; return the names of those that fail or raise."""
+    failed: list[str] = []
+    for name, fn in named.items():
+        try:
+            ok = bool(fn())
+        except Exception as error:  # noqa: BLE001 - any error means the check failed
+            failed.append(f"{name} ({type(error).__name__})")
+            continue
+        if not ok:
+            failed.append(name)
+    return failed
 
 
 def python_block(code: str) -> str:
@@ -197,28 +243,52 @@ def verify_lru() -> None:
     c.put("b", 20)
     assert c.get("a") is None, "buggy update should evict an unrelated key"
     assert raises(KeyError, lambda: buggy(0).put("a", 1)), "buggy capacity 0 should raise"
-    # The fix meets every rubric example.
-    assert _lru_snippet(fixed) == (1, None, 3)
-    c = fixed(2)
-    c.put("a", 1)
-    c.put("b", 2)
-    c.put("b", 20)
-    assert c.get("a") == 1 and c.get("b") == 20
-    zero = fixed(0)
-    zero.put("a", 1)
-    assert zero.get("a") is None and zero.get("a", "dflt") == "dflt"
+    # The fix meets every rubric example, and the answer check tells fix from bug.
+    assert fixed(0).get("a", "dflt") == "dflt"
+    assert check_lru(LRU_FIXED) == []
+    assert "update evicts nothing" in check_lru(LRU_BUGGY)
+
+
+def _lru_matches_model(cls: Any) -> bool:
     rng = random.Random(11)
-    for _ in range(400):
+    for _ in range(300):
         capacity = rng.randint(0, 4)
-        real, model = fixed(capacity), _BruteLRU(capacity)
+        real, model = cls(capacity), _BruteLRU(capacity)
         for _ in range(60):
             key = rng.randint(0, 6)
             if rng.random() < 0.5:
-                assert real.get(key) == model.get(key)
+                if real.get(key) != model.get(key):
+                    return False
             else:
                 value = rng.randint(0, 99)
                 real.put(key, value)
                 model.put(key, value)
+    return True
+
+
+def check_lru(code: str) -> list[str]:
+    cls = load_function(code, "LRUCache")
+
+    def update() -> bool:
+        c = cls(2)
+        c.put("a", 1)
+        c.put("b", 2)
+        c.put("b", 20)
+        return bool(c.get("a") == 1 and c.get("b") == 20)
+
+    def zero() -> bool:
+        z = cls(0)
+        z.put("a", 1)
+        return z.get("a") is None
+
+    return run_checks(
+        {
+            "snippet gives 1 None 3": lambda: _lru_snippet(cls) == (1, None, 3),
+            "update evicts nothing": update,
+            "capacity 0 stores nothing": zero,
+            "matches a reference LRU on random operations": lambda: _lru_matches_model(cls),
+        }
+    )
 
 
 def py_lru_cache() -> SeedPrompt:
@@ -282,6 +352,11 @@ def py_lru_cache() -> SeedPrompt:
             ),
         ),
         verify_lru,
+        PythonCheck(
+            needles=("class LRUCache", "def put"),
+            run=check_lru,
+            trace=(("states the buggy snippet prints None 2 3", r"None\W{1,6}2\W{1,6}3"),),
+        ),
     )
 
 
@@ -328,19 +403,38 @@ def verify_add_months() -> None:
     assert buggy(date(2024, 10, 15), 1) == date(2024, 11, 15), "buggy works for easy cases"
     assert raises(ValueError, lambda: buggy(date(2023, 1, 31), 1))
     assert raises(ValueError, lambda: buggy(date(2024, 1, 15), -1))
-    assert fixed(date(2024, 11, 30), 1) == date(2024, 12, 30)
-    assert fixed(date(2023, 1, 31), 1) == date(2023, 2, 28)
-    assert fixed(date(2024, 1, 31), 1) == date(2024, 2, 29)
-    assert fixed(date(2024, 1, 15), -1) == date(2023, 12, 15)
-    assert fixed(date(2024, 5, 31), -15) == date(2023, 2, 28)
     assert fixed(date(2024, 12, 15), 1) == date(2025, 1, 15)
     assert fixed(date(2024, 3, 9), 0) == date(2024, 3, 9)
+    assert check_add_months(MONTHS_FIXED) == []
+    assert len(check_add_months(MONTHS_BUGGY)) >= 4
+
+
+def _months_match_model(fn: Callable[..., Any]) -> bool:
     rng = random.Random(12)
     start = date(1999, 1, 1)
     for _ in range(5000):
         d = start + timedelta(days=rng.randint(0, 365 * 30))
         n = rng.randint(-40, 40)
-        assert fixed(d, n) == _brute_add_months(d, n), (d, n)
+        if fn(d, n) != _brute_add_months(d, n):
+            return False
+    return True
+
+
+def check_add_months(code: str) -> list[str]:
+    fn = load_function(code, "add_months")
+    return run_checks(
+        {
+            "2023-01-31 + 1 is 2023-02-28": lambda: fn(date(2023, 1, 31), 1) == date(2023, 2, 28),
+            "2024-01-31 + 1 is 2024-02-29": lambda: fn(date(2024, 1, 31), 1) == date(2024, 2, 29),
+            "2024-01-15 - 1 is 2023-12-15": lambda: fn(date(2024, 1, 15), -1)
+            == date(2023, 12, 15),
+            "2024-05-31 - 15 is 2023-02-28": lambda: fn(date(2024, 5, 31), -15)
+            == date(2023, 2, 28),
+            "2024-11-30 + 1 is 2024-12-30": lambda: fn(date(2024, 11, 30), 1)
+            == date(2024, 12, 30),
+            "matches month-by-month stepping on random dates": lambda: _months_match_model(fn),
+        }
+    )
 
 
 def py_add_months() -> SeedPrompt:
@@ -406,6 +500,11 @@ def py_add_months() -> SeedPrompt:
             ),
         ),
         verify_add_months,
+        PythonCheck(
+            needles=("def add_months",),
+            run=check_add_months,
+            trace=(("states the buggy call raises ValueError", r"ValueError"),),
+        ),
     )
 
 
@@ -459,6 +558,8 @@ def _run_retry(
     namespace = load_namespace(code)
     sleeps: list[float] = []
     namespace["time"] = SimpleNamespace(sleep=sleeps.append)  # wrapper looks this up
+    if "sleep" in namespace:  # `from time import sleep`
+        namespace["sleep"] = sleeps.append
     calls = 0
 
     def service() -> str:
@@ -485,21 +586,49 @@ def _run_retry(
 def verify_retry() -> None:
     calls, sleeps, result, _ = _run_retry(RETRY_BUGGY, times=3, delay=1, failures=99)
     assert calls == 4 and sum(sleeps) == 7, "trace: buggy calls 4 times, sleeps 7 s"
-    calls, sleeps, result, flaky = _run_retry(RETRY_FIXED, times=3, delay=1, failures=99)
-    assert calls == 3 and sleeps == [1, 2]
-    assert isinstance(result, ValueError) and str(result) == "failure 3"
-    assert flaky.__name__ == "flaky" and flaky.__doc__ == "Talk to the flaky service."
-    calls, sleeps, result, _ = _run_retry(RETRY_FIXED, times=3, delay=0.5, failures=1)
-    assert (calls, sleeps, result) == (2, [0.5], "ok")
-    calls, sleeps, result, _ = _run_retry(
-        RETRY_FIXED, times=3, delay=1, failures=99, exc=TypeError, exceptions=(ValueError,)
+    assert check_retry(RETRY_FIXED) == []
+    assert len(check_retry(RETRY_BUGGY)) >= 3
+
+
+def check_retry(code: str) -> list[str]:
+    def always_fails() -> tuple[int, list[float], Any, Callable[[], Any]]:
+        return _run_retry(code, times=3, delay=1, failures=99)
+
+    def last_error_propagates() -> bool:
+        result = always_fails()[2]
+        return isinstance(result, ValueError) and str(result) == "failure 3"
+
+    def keeps_metadata() -> bool:
+        flaky = always_fails()[3]
+        return flaky.__name__ == "flaky" and flaky.__doc__ == "Talk to the flaky service."
+
+    def unlisted_propagates() -> bool:
+        calls, sleeps, result, _ = _run_retry(
+            code, times=3, delay=1, failures=99, exc=TypeError, exceptions=(ValueError,)
+        )
+        return calls == 1 and sleeps == [] and isinstance(result, TypeError)
+
+    def schedule_for_every_times() -> bool:
+        for times in range(1, 6):
+            calls, sleeps, _, _ = _run_retry(code, times=times, delay=1, failures=99)
+            if calls != times or sleeps != [2**k for k in range(times - 1)]:
+                return False
+        return True
+
+    return run_checks(
+        {
+            "calls an always-failing function exactly 3 times": lambda: always_fails()[0] == 3,
+            "sleeps 1 + 2 s, never after the last attempt": lambda: always_fails()[1] == [1, 2],
+            "the last attempt's exception propagates": last_error_propagates,
+            "keeps __name__ and __doc__": keeps_metadata,
+            "returns once a retry succeeds": lambda: _run_retry(
+                code, times=3, delay=0.5, failures=1
+            )[:3]
+            == (2, [0.5], "ok"),
+            "unlisted exceptions propagate immediately": unlisted_propagates,
+            "attempts and sleeps are right for times = 1..5": schedule_for_every_times,
+        }
     )
-    assert calls == 1 and sleeps == [] and isinstance(result, TypeError)
-    calls, sleeps, result, _ = _run_retry(RETRY_FIXED, times=1, delay=1, failures=99)
-    assert calls == 1 and sleeps == [] and isinstance(result, ValueError)
-    for times in range(1, 6):
-        calls, sleeps, _, _ = _run_retry(RETRY_FIXED, times=times, delay=1, failures=99)
-        assert calls == times and sleeps == [2**k for k in range(times - 1)]
 
 
 def py_retry() -> SeedPrompt:
@@ -571,6 +700,18 @@ def py_retry() -> SeedPrompt:
             ),
         ),
         verify_retry,
+        PythonCheck(
+            needles=("def retry",),
+            run=check_retry,
+            trace=(
+                (
+                    "states the buggy version calls the function 4 times",
+                    r"\b(4|four)\b\W{0,6}(calls|times|attempts)|(calls|called|attempts)\W{0,12}"
+                    r"(\w+\W{1,3}){0,2}\b(4|four)\b",
+                ),
+                ("states the buggy version sleeps 7 seconds", r"\b7\b\W{0,4}(s\b|sec|seconds)"),
+            ),
+        ),
     )
 
 
@@ -678,19 +819,33 @@ async def _async_survives_cancellation(cls: Any) -> bool:
     )
 
 
+ASYNC_CHECK_NAMES = {
+    "dedupe": "one fetch for concurrent gets of a key",
+    "failure": "a failure reaches every waiter and is not cached",
+    "parallel": "different keys are fetched in parallel",
+    "cancel": "cancelling one caller doesn't cancel the others",
+}
+
+
+def check_async_cache(code: str) -> list[str]:
+    cls = load_function(code, "AsyncCache")
+    return run_checks(
+        {
+            ASYNC_CHECK_NAMES["dedupe"]: lambda: asyncio.run(_async_dedupes(cls)),
+            ASYNC_CHECK_NAMES["failure"]: lambda: asyncio.run(_async_failure_not_cached(cls)),
+            ASYNC_CHECK_NAMES["parallel"]: lambda: asyncio.run(_async_keys_in_parallel(cls)),
+            ASYNC_CHECK_NAMES["cancel"]: lambda: asyncio.run(_async_survives_cancellation(cls)),
+        }
+    )
+
+
 def verify_async_cache() -> None:
-    buggy = load_function(ASYNC_BUGGY, "AsyncCache")
-    fixed = load_function(ASYNC_FIXED, "AsyncCache")
-    no_shield = load_function(ASYNC_NO_SHIELD, "AsyncCache")
-    assert not asyncio.run(_async_dedupes(buggy)), "buggy version fetches once per caller"
-    assert not asyncio.run(_async_failure_not_cached(buggy))
-    assert asyncio.run(_async_dedupes(fixed))
-    assert asyncio.run(_async_failure_not_cached(fixed))
-    assert asyncio.run(_async_keys_in_parallel(fixed))
-    assert asyncio.run(_async_survives_cancellation(fixed))
+    assert check_async_cache(ASYNC_FIXED) == []
+    buggy_failures = check_async_cache(ASYNC_BUGGY)
+    assert ASYNC_CHECK_NAMES["dedupe"] in buggy_failures, "buggy version fetches per caller"
+    assert ASYNC_CHECK_NAMES["failure"] in buggy_failures
     # Without shield, cancelling one caller kills the shared fetch: the check catches it.
-    assert asyncio.run(_async_dedupes(no_shield))
-    assert not asyncio.run(_async_survives_cancellation(no_shield))
+    assert check_async_cache(ASYNC_NO_SHIELD) == [ASYNC_CHECK_NAMES["cancel"]]
 
 
 def py_async_cache() -> SeedPrompt:
@@ -756,6 +911,7 @@ def py_async_cache() -> SeedPrompt:
             ),
         ),
         verify_async_cache,
+        PythonCheck(needles=("class AsyncCache",), run=check_async_cache),
     )
 
 
@@ -845,6 +1001,7 @@ def math_pattern_race() -> SeedPrompt:
             ),
         ),
         verify_pattern_race,
+        MathCheck((("P(HHT first) = 2/3", "2/3"), ("expected flips = 16/3", "16/3"))),
     )
 
 
@@ -933,6 +1090,7 @@ def math_tank() -> SeedPrompt:
             ),
         ),
         verify_tank,
+        MathCheck((("time = 4.32 h", "4.32"), ("energy = 13.0 kWh", "13.0"))),
     )
 
 
@@ -1017,15 +1175,13 @@ def math_passwords() -> SeedPrompt:
             ),
         ),
         verify_passwords,
+        MathCheck((("count = 2,157,475,451,560", "2157475451560"),)),
     )
 
 
 # ===========================================================================
 # SQL (verified in SQLite; the queries use syntax PostgreSQL also accepts)
 # ===========================================================================
-
-Rows = dict[str, list[tuple[Any, ...]]]
-
 
 def run_sql(schema: str, rows: Rows, query: str) -> list[tuple[Any, ...]]:
     db = sqlite3.connect(":memory:")
@@ -1223,6 +1379,7 @@ def sql_sessions() -> SeedPrompt:
             ),
         ),
         lambda: verify_sql(SQL1_SCHEMA, SQL1_ROWS, SQL1_REFERENCE, _sql1_expected(), SQL1_TRAPS),
+        SqlCheck(SQL1_SCHEMA, SQL1_ROWS, _sql1_expected()),
     )
 
 
@@ -1394,6 +1551,7 @@ def sql_balances() -> SeedPrompt:
             ),
         ),
         lambda: verify_sql(SQL2_SCHEMA, SQL2_ROWS, SQL2_REFERENCE, _sql2_expected(), SQL2_TRAPS),
+        SqlCheck(SQL2_SCHEMA, SQL2_ROWS, _sql2_expected()),
     )
 
 
@@ -1539,6 +1697,7 @@ def sql_price_at_order_time() -> SeedPrompt:
             ),
         ),
         lambda: verify_sql(SQL3_SCHEMA, SQL3_ROWS, SQL3_REFERENCE, _sql3_expected(), SQL3_TRAPS),
+        SqlCheck(SQL3_SCHEMA, SQL3_ROWS, _sql3_expected()),
     )
 
 

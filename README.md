@@ -32,9 +32,18 @@ python scripts/seed_dataset.py
 python scripts/generate_responses.py --dry-run
 python scripts/generate_responses.py
 
-# 3. Grade every response blind, one key per rubric criterion (y/n). Resumable.
+# 3. Optional: machine pre-check of every response (runs code in an isolated
+#    process, runs SQL on the trap fixtures, checks final math answers).
+python scripts/precheck_responses.py
+
+# 4. Grade every response blind, one key per rubric criterion (y/n). Resumable.
 python scripts/human_grade.py
 ```
+
+The pre-check is a quick signal, not a grade: it checks behaviour and final answers,
+not every rubric criterion, and marks queries that need PostgreSQL-only syntax as
+"manual". Each check lives next to its prompt in `scripts/seed_dataset.py` and is
+verified to pass the reference solution and fail the buggy code.
 
 API calls are cached in `.cache/`, so re-running generation only pays for what is
 missing. If grading shows that an adversarial answer didn't come out as intended, the
@@ -47,7 +56,7 @@ grading tool prints the command that regenerates it.
 | `CONTRACT.md` | The input/output data contract every file and command follows |
 | `data/` | `prompts.jsonl`, `responses.jsonl`, `human_grades.jsonl`; judge outputs go to `data/judge_outputs/` |
 | `config/pricing.yaml` | USD per 1M tokens for each model |
-| `scripts/` | `seed_dataset.py`, `generate_responses.py`, `human_grade.py` |
+| `scripts/` | `seed_dataset.py`, `generate_responses.py`, `precheck_responses.py`, `human_grade.py` |
 | `src/judge_bench/schemas.py` | Pydantic v2 models and the shared rubric scoring function |
 | `src/judge_bench/dataio.py` | JSONL and YAML loading with cross-file checks |
 | `src/judge_bench/providers.py` | Async Claude, OpenAI and Gemini client with retry, cache and cost tracking |
