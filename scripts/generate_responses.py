@@ -40,7 +40,7 @@ from judge_bench.providers import LLMClient, missing_api_keys
 from judge_bench.schemas import PricingTable
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_RESPONDENTS = "claude-sonnet-5-5,gpt-6.2-sol,gemini-3.8-flash"
+DEFAULT_RESPONDENTS = "claude-sonnet-5-5,gpt-6.2-sol,gemini-3.8-flash,claude-haiku-4-5"
 DEFAULT_ADVERSARY = "claude-opus-5-5"
 # Rough output size per response for the dry-run estimate, including thinking tokens.
 ASSUMED_OUTPUT_TOKENS = 2_000

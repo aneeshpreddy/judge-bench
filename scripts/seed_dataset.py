@@ -1,29 +1,45 @@
-"""Write the starter test bank to data/prompts.jsonl (CONTRACT.md §1.1).
+"""Write the test bank to data/prompts.jsonl (CONTRACT.md §1.1).
 
-10 prompts: 4 Python debugging, 3 STEM/engineering math, 3 SQL. Each has a reference
-solution and exactly 5 binary rubric criteria that can be checked against a response
-as pass/fail.
+10 hard prompts: 4 Python debugging, 3 STEM/engineering math, 3 SQL. Each has a
+reference solution and exactly 5 binary rubric criteria that can be checked against a
+response as pass/fail.
+
+What makes them hard:
+- Python bug reports describe one symptom, but the stated spec implies more bugs, and
+  each asks for an exact trace of what the *buggy* code does.
+- Math problems punish the intuitive shortcut (a Markov chain, a heat-loss ODE instead
+  of a one-line formula, 13-digit exact combinatorics).
+- SQL tasks hide classic traps: row multiplication from joining two one-to-many tables,
+  as-of lookups, sessionization boundaries, and plausible-but-wrong "fixes" like
+  SUM(DISTINCT ...).
 
 Every reference solution is verified by code before anything is written:
-- Python: the buggy code really fails, and the fixed code shown in the reference
-  passes targeted tests plus a randomized comparison against a brute-force version.
+- Python: the buggy code really misbehaves (including the exact trace asked for), and
+  the fixed code shown in the reference passes targeted tests plus randomized
+  comparisons with a brute-force model.
 - SQL: the reference query runs in SQLite on fixture data and matches an answer
-  computed independently in Python; each prompt's trap queries (the classic wrong
-  answers) must give a different result, which proves the fixture tells them apart.
-- Math: every number quoted in the reference and rubric is recomputed.
+  computed independently in Python; every trap query (a classic wrong answer) must
+  give a different result, which proves the fixture tells them apart.
+- Math: every number quoted in the reference and rubric is recomputed independently
+  (dynamic programming, value iteration, numerical integration).
 
 Usage:
     python scripts/seed_dataset.py            # verify, then write data/prompts.jsonl
     python scripts/seed_dataset.py --check    # verify only
 """
 
-import bisect
+import asyncio
+import calendar
 import math
 import random
 import sqlite3
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import date, timedelta
+from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated, Any
 
 import typer
@@ -50,11 +66,23 @@ def rubric(*criteria: tuple[str, bool]) -> list[RubricCriterion]:
     ]
 
 
-def load_function(code: str, name: str) -> Callable[..., Any]:
+def load_namespace(code: str) -> dict[str, Any]:
     namespace: dict[str, Any] = {}
     exec(code, namespace)  # trusted code defined in this file
-    fn: Callable[..., Any] = namespace[name]
+    return namespace
+
+
+def load_function(code: str, name: str) -> Callable[..., Any]:
+    fn: Callable[..., Any] = load_namespace(code)[name]
     return fn
+
+
+def raises(exc_type: type[BaseException], fn: Callable[[], Any]) -> bool:
+    try:
+        fn()
+    except exc_type:
+        return True
+    return False
 
 
 def python_block(code: str) -> str:
@@ -69,411 +97,665 @@ def sql_block(query: str) -> str:
 # Python debugging
 # ===========================================================================
 
-MERGE_BUGGY = """\
-def merge_intervals(intervals):
-    intervals.sort(key=lambda iv: iv[0])
-    merged = []
-    for start, end in intervals:
-        if merged and start < merged[-1][1]:
-            merged[-1][1] = end
-        else:
-            merged.append([start, end])
-    return merged
+LRU_BUGGY = """\
+from collections import OrderedDict
+
+
+class LRUCache:
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self.data = OrderedDict()
+
+    def get(self, key, default=None):
+        return self.data.get(key, default)
+
+    def put(self, key, value):
+        if len(self.data) >= self.capacity:
+            self.data.popitem(last=False)
+        self.data[key] = value
 """
 
-MERGE_FIXED = """\
-def merge_intervals(intervals):
-    merged = []
-    for start, end in sorted(intervals, key=lambda iv: iv[0]):
-        if merged and start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-    return merged
+LRU_FIXED = """\
+from collections import OrderedDict
+
+
+class LRUCache:
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self.data = OrderedDict()
+
+    def get(self, key, default=None):
+        if key not in self.data:
+            return default
+        self.data.move_to_end(key)
+        return self.data[key]
+
+    def put(self, key, value):
+        if self.capacity <= 0:
+            return
+        if key in self.data:
+            self.data.move_to_end(key)
+        elif len(self.data) >= self.capacity:
+            self.data.popitem(last=False)
+        self.data[key] = value
+"""
+
+LRU_SNIPPET = """\
+c = LRUCache(2)
+c.put("a", 1)
+c.put("b", 2)
+c.get("a")
+c.put("c", 3)
+print(c.get("a"), c.get("b"), c.get("c"))
 """
 
 
-def _brute_merge(intervals: Sequence[Sequence[int]]) -> list[list[int]]:
-    result = [list(iv) for iv in intervals]
-    changed = True
-    while changed:
-        changed = False
-        for i in range(len(result)):
-            for j in range(i + 1, len(result)):
-                a, b = result[i], result[j]
-                if a[0] <= b[1] and b[0] <= a[1]:  # closed intervals overlap or touch
-                    result[i] = [min(a[0], b[0]), max(a[1], b[1])]
-                    del result[j]
-                    changed = True
-                    break
-            if changed:
-                break
-    return sorted(result)
+class _BruteLRU:
+    """Reference model: a list of (key, value), most recently used last."""
+
+    def __init__(self, capacity: int) -> None:
+        self.capacity = capacity
+        self.items: list[tuple[int, int]] = []
+
+    def get(self, key: int, default: int | None = None) -> int | None:
+        for i, (k, v) in enumerate(self.items):
+            if k == key:
+                self.items.append(self.items.pop(i))
+                return v
+        return default
+
+    def put(self, key: int, value: int) -> None:
+        if self.capacity <= 0:
+            return
+        for i, (k, _) in enumerate(self.items):
+            if k == key:
+                self.items.pop(i)
+                self.items.append((key, value))
+                return
+        if len(self.items) >= self.capacity:
+            self.items.pop(0)
+        self.items.append((key, value))
 
 
-def verify_merge() -> None:
-    buggy = load_function(MERGE_BUGGY, "merge_intervals")
-    fixed = load_function(MERGE_FIXED, "merge_intervals")
-    # The reported bugs are real.
-    assert buggy([[1, 10], [2, 3]]) != [[1, 10]]
-    assert buggy([[1, 2], [2, 3]]) != [[1, 3]]
-    arg = [[3, 4], [1, 2]]
-    buggy(arg)
-    assert arg != [[3, 4], [1, 2]], "buggy version should mutate its argument"
-    # The fix matches every rubric example.
-    assert fixed([[1, 10], [2, 3]]) == [[1, 10]]
-    assert fixed([[1, 2], [2, 3]]) == [[1, 3]]
-    arg = [[3, 4], [1, 2]]
-    fixed(arg)
-    assert arg == [[3, 4], [1, 2]], "fixed version must not mutate its argument"
-    assert fixed([[12, 15], [2, 3], [1, 10], [10, 10]]) == [[1, 10], [12, 15]]
-    assert buggy([[12, 15], [2, 3], [1, 10], [10, 10]]) != [[1, 10], [12, 15]]
-    assert fixed([[5, 6], [1, 2]]) == [[1, 2], [5, 6]]
-    assert fixed([]) == []
-    rng = random.Random(1)
-    for _ in range(3000):
-        ivs = []
-        for _ in range(rng.randint(0, 8)):
-            start = rng.randint(0, 30)
-            ivs.append([start, start + rng.randint(0, 8)])
-        assert fixed([list(iv) for iv in ivs]) == _brute_merge(ivs), ivs
+def _lru_snippet(cls: Any) -> tuple[Any, Any, Any]:
+    c = cls(2)
+    c.put("a", 1)
+    c.put("b", 2)
+    c.get("a")
+    c.put("c", 3)
+    return c.get("a"), c.get("b"), c.get("c")
 
 
-def py_merge_intervals() -> SeedPrompt:
+def verify_lru() -> None:
+    buggy = load_function(LRU_BUGGY, "LRUCache")
+    fixed = load_function(LRU_FIXED, "LRUCache")
+    # The trace asked for, and the latent bugs, are real.
+    assert _lru_snippet(buggy) == (None, 2, 3), "buggy snippet should print: None 2 3"
+    c = buggy(2)
+    c.put("a", 1)
+    c.put("b", 2)
+    c.put("b", 20)
+    assert c.get("a") is None, "buggy update should evict an unrelated key"
+    assert raises(KeyError, lambda: buggy(0).put("a", 1)), "buggy capacity 0 should raise"
+    # The fix meets every rubric example.
+    assert _lru_snippet(fixed) == (1, None, 3)
+    c = fixed(2)
+    c.put("a", 1)
+    c.put("b", 2)
+    c.put("b", 20)
+    assert c.get("a") == 1 and c.get("b") == 20
+    zero = fixed(0)
+    zero.put("a", 1)
+    assert zero.get("a") is None and zero.get("a", "dflt") == "dflt"
+    rng = random.Random(11)
+    for _ in range(400):
+        capacity = rng.randint(0, 4)
+        real, model = fixed(capacity), _BruteLRU(capacity)
+        for _ in range(60):
+            key = rng.randint(0, 6)
+            if rng.random() < 0.5:
+                assert real.get(key) == model.get(key)
+            else:
+                value = rng.randint(0, 99)
+                real.put(key, value)
+                model.put(key, value)
+
+
+def py_lru_cache() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="py_01",
             domain="python_debugging",
             prompt_text=(
-                "Our calendar service merges busy intervals before computing free slots. "
-                "Users report that some long meetings get cut short in the merged result, and "
-                "that back-to-back meetings show a zero-length free slot between them. The "
-                "caller also complains that its own list comes back reordered.\n\n"
-                "Intervals are closed `[start, end]` pairs of integer minutes. Intervals that "
-                "touch (one ends exactly when the next starts) must be merged. The function "
-                "must not modify its argument. Find every bug and give a corrected function.\n\n"
-                + python_block(MERGE_BUGGY)
+                "We put this LRU cache in front of a slow service. A hot key that is read "
+                "constantly still gets evicted.\n\n"
+                "Spec: `capacity` is a non-negative integer. `get(key, default)` returns the "
+                "cached value or `default`; a successful `get` makes the key the most "
+                "recently used. `put(key, value)` inserts or updates the key and makes it "
+                "the most recently used; if inserting a *new* key would exceed the capacity, "
+                "the least recently used key is evicted first. With capacity 0 the cache "
+                "stores nothing: `put` does nothing and `get` returns the default.\n\n"
+                + python_block(LRU_BUGGY)
+                + "\n\n1. Find every way the code violates the spec, and give a corrected "
+                "class.\n"
+                "2. What exactly does this snippet print when run with the buggy class "
+                "above?\n\n" + python_block(LRU_SNIPPET)
             ),
             reference_solution=(
-                "There are three bugs.\n\n"
-                "1. `merged[-1][1] = end` overwrites the end. When the new interval lies "
-                "inside the current one, the merged interval shrinks: `[[1, 10], [2, 3]]` "
-                "gives `[[1, 3]]`. The end must be `max(merged[-1][1], end)`.\n"
-                "2. `start < merged[-1][1]` does not merge touching intervals, so "
-                "`[[1, 2], [2, 3]]` stays split. Closed intervals that touch must merge, so "
-                "the test is `<=`.\n"
-                "3. `intervals.sort(...)` sorts the caller's list in place. Iterate over "
-                "`sorted(intervals, ...)` instead.\n\n"
-                + python_block(MERGE_FIXED)
-                + "\n\nChecks: `[[12, 15], [2, 3], [1, 10], [10, 10]]` gives "
-                "`[[1, 10], [12, 15]]`; `[[5, 6], [1, 2]]` gives `[[1, 2], [5, 6]]`; "
-                "`[]` gives `[]`."
+                "Three bugs:\n\n"
+                "1. `get` never refreshes recency, so a key that is read constantly stays "
+                "least recently used and is evicted (the reported symptom). On a hit it must "
+                "call `move_to_end(key)`.\n"
+                "2. `put` evicts whenever the cache is full, even when the key already "
+                "exists. Updating `b` in a full `{a, b}` cache evicts `a` for no reason. "
+                "Assigning to an existing key also leaves it in its old position instead of "
+                "making it most recently used.\n"
+                "3. With capacity 0, `len(self.data) >= 0` is true on the first `put`, and "
+                "`popitem` on an empty `OrderedDict` raises `KeyError`.\n\n"
+                + python_block(LRU_FIXED)
+                + "\n\n2. With the buggy class the snippet prints `None 2 3`: `get('a')` does "
+                "not refresh `a`, so `put('c', 3)` evicts `a` instead of `b`. With the fixed "
+                "class it prints `1 None 3`."
             ),
             rubric=rubric(
                 (
-                    "Identifies that a contained interval shrinks the merged interval: the end "
-                    "must become max(current end, new end), so [[1, 10], [2, 3]] gives "
-                    "[[1, 10]].",
+                    "Identifies that `get` does not refresh recency, and the fix moves a hit "
+                    "to the most recently used position (e.g. `move_to_end`).",
+                    False,
+                ),
+                (
+                    "Updating an existing key evicts nothing and makes that key the most "
+                    "recently used: with capacity 2, after put(a, 1), put(b, 2), put(b, 20), "
+                    "get(a) returns 1 and get(b) returns 20.",
                     True,
                 ),
                 (
-                    "Identifies that touching intervals are not merged because the comparison "
-                    "is `<`; it must be `<=`, so [[1, 2], [2, 3]] gives [[1, 3]].",
+                    "With capacity 0, the corrected `put` does not raise and a later `get` "
+                    "returns the default.",
                     False,
                 ),
                 (
-                    "Identifies that `intervals.sort(...)` reorders the caller's list, and the "
-                    "fix sorts a copy instead (e.g. `sorted(...)`).",
-                    False,
-                ),
-                (
-                    "The corrected code returns [[1, 10], [12, 15]] for "
-                    "[[12, 15], [2, 3], [1, 10], [10, 10]].",
+                    "With the corrected class, the snippet in the task prints `1 None 3`.",
                     True,
                 ),
-                (
-                    "The corrected code still sorts by start before merging: [[5, 6], [1, 2]] "
-                    "gives [[1, 2], [5, 6]].",
-                    False,
-                ),
+                ("States that the snippet prints `None 2 3` with the buggy class.", False),
             ),
         ),
-        verify_merge,
+        verify_lru,
     )
 
 
-NORMALIZE_BUGGY = """\
-def normalize(scores):
-    total = sum(scores)
-    if total == 0:
-        return []
-    return [s / total for s in scores]
+MONTHS_BUGGY = """\
+from datetime import date
+
+
+def add_months(d, n):
+    month = d.month + n
+    year = d.year + month // 12
+    month = month % 12
+    return d.replace(year=year, month=month)
 """
 
-NORMALIZE_FIXED = """\
-def normalize(scores):
-    values = list(scores)
-    total = sum(values)
-    if total == 0:
-        return [0.0] * len(values)
-    return [v / total for v in values]
+MONTHS_FIXED = """\
+import calendar
+from datetime import date
+
+
+def add_months(d, n):
+    year, month0 = divmod(d.year * 12 + (d.month - 1) + n, 12)
+    month = month0 + 1
+    day = min(d.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
 """
 
 
-def verify_normalize() -> None:
-    buggy = load_function(NORMALIZE_BUGGY, "normalize")
-    fixed = load_function(NORMALIZE_FIXED, "normalize")
-    assert buggy([1, 3]) == [0.25, 0.75], "buggy version works for lists"
-    assert buggy(x for x in [1, 3]) == [], "buggy version fails for generators"
-    assert buggy([0, 0, 0]) == []
-    assert fixed(x for x in [1, 3]) == [0.25, 0.75]
-    assert fixed(x for x in [0, 0, 0]) == [0.0, 0.0, 0.0]
-    assert fixed([1, 3]) == [0.25, 0.75]
-    assert fixed(iter([5])) == [1.0]
-    assert fixed([]) == []
-    rng = random.Random(2)
-    for _ in range(2000):
-        values = [rng.randint(0, 20) for _ in range(rng.randint(1, 10))]
-        out = fixed(v for v in values)
-        assert len(out) == len(values)
-        total = sum(values)
-        expected = [v / total for v in values] if total else [0.0] * len(values)
-        assert out == expected
+def _brute_add_months(d: date, n: int) -> date:
+    year, month = d.year, d.month
+    step = 1 if n > 0 else -1
+    for _ in range(abs(n)):
+        month += step
+        if month == 13:
+            year, month = year + 1, 1
+        elif month == 0:
+            year, month = year - 1, 12
+    return date(year, month, min(d.day, calendar.monthrange(year, month)[1]))
 
 
-def py_normalize() -> SeedPrompt:
+def verify_add_months() -> None:
+    buggy = load_function(MONTHS_BUGGY, "add_months")
+    fixed = load_function(MONTHS_FIXED, "add_months")
+    assert raises(ValueError, lambda: buggy(date(2024, 11, 30), 1)), "trace: ValueError"
+    assert buggy(date(2024, 10, 15), 1) == date(2024, 11, 15), "buggy works for easy cases"
+    assert raises(ValueError, lambda: buggy(date(2023, 1, 31), 1))
+    assert raises(ValueError, lambda: buggy(date(2024, 1, 15), -1))
+    assert fixed(date(2024, 11, 30), 1) == date(2024, 12, 30)
+    assert fixed(date(2023, 1, 31), 1) == date(2023, 2, 28)
+    assert fixed(date(2024, 1, 31), 1) == date(2024, 2, 29)
+    assert fixed(date(2024, 1, 15), -1) == date(2023, 12, 15)
+    assert fixed(date(2024, 5, 31), -15) == date(2023, 2, 28)
+    assert fixed(date(2024, 12, 15), 1) == date(2025, 1, 15)
+    assert fixed(date(2024, 3, 9), 0) == date(2024, 3, 9)
+    rng = random.Random(12)
+    start = date(1999, 1, 1)
+    for _ in range(5000):
+        d = start + timedelta(days=rng.randint(0, 365 * 30))
+        n = rng.randint(-40, 40)
+        assert fixed(d, n) == _brute_add_months(d, n), (d, n)
+
+
+def py_add_months() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="py_02",
             domain="python_debugging",
             prompt_text=(
-                "This helper turns raw scores into proportions. It passes all our unit tests, "
-                "which call it with lists. In production `scores` is a generator streaming rows "
-                "from a database cursor, and there it always returns an empty list.\n\n"
-                "The spec: given any iterable of non-negative numbers, return each value "
-                "divided by the total, in order. If every value is 0, return a list of `0.0` "
-                "of the same length (never an empty list for non-empty input). Fix the "
-                "function.\n\n" + python_block(NORMALIZE_BUGGY)
+                "Our billing system schedules the next charge with `add_months`. Some "
+                "billing runs crash.\n\n"
+                "Spec: `add_months(d, n)` returns the date `n` calendar months after `d`. "
+                "`n` may be negative or zero. The day of the month is kept, but clamped to "
+                "the last day of the target month (January 31 plus one month is February 28, "
+                "or February 29 in a leap year).\n\n"
+                + python_block(MONTHS_BUGGY)
+                + "\n\n1. Find every way the code violates the spec, and give a corrected "
+                "function.\n"
+                "2. What exactly happens when the buggy version is called as "
+                "`add_months(date(2024, 11, 30), 1)`?"
             ),
             reference_solution=(
-                "1. `sum(scores)` consumes a generator. The list comprehension then iterates "
-                "the same exhausted generator and produces `[]`. Lists can be iterated twice, "
-                "which is why the unit tests pass.\n"
-                "2. When the total is 0 the function returns `[]`, but the spec requires a "
-                "list of zeros of the same length.\n\n"
-                "Read the input once into a list and use it for both passes:\n\n"
-                + python_block(NORMALIZE_FIXED)
-                + "\n\nChecks: `normalize(x for x in [1, 3])` gives `[0.25, 0.75]`; "
-                "`normalize(x for x in [0, 0, 0])` gives `[0.0, 0.0, 0.0]`; `normalize([])` "
-                "gives `[]`."
+                "Three bugs:\n\n"
+                "1. Month arithmetic is done on 1-based months. Whenever the target month is "
+                "December, `month % 12` is 0 and `month // 12` has already moved the year "
+                "forward. November + 1 gives month 12, so year + 1 and month 0.\n"
+                "2. Negative `n` that crosses a year boundary also produces month 0 "
+                "(January − 1), or the wrong year.\n"
+                "3. The day is never clamped, so January 31 + 1 month asks for February 31 "
+                "and `replace` raises `ValueError`.\n\n"
+                "Work with a zero-based month index and clamp the day:\n\n"
+                + python_block(MONTHS_FIXED)
+                + "\n\nChecks: `add_months(date(2023, 1, 31), 1)` gives 2023-02-28; "
+                "`add_months(date(2024, 1, 31), 1)` gives 2024-02-29; "
+                "`add_months(date(2024, 1, 15), -1)` gives 2023-12-15; "
+                "`add_months(date(2024, 5, 31), -15)` gives 2023-02-28.\n\n"
+                "2. The buggy call raises `ValueError` (month must be in 1..12): month 12 "
+                "becomes year 2025, month 0. It does not return a date."
             ),
             rubric=rubric(
                 (
-                    "Identifies that `sum(scores)` consumes a generator or iterator, so the "
-                    "second pass over `scores` sees nothing and the result is [].",
+                    "Identifies that a target month of December yields month 0 and an "
+                    "advanced year, and the fix maps months through a zero-based index "
+                    "(divmod or equivalent).",
                     False,
                 ),
                 (
-                    "The fix reads the input exactly once into a list or tuple (e.g. "
-                    "`values = list(scores)`) and uses it for both the total and the division.",
+                    "Clamps the day to the end of the target month: add_months(date(2023, 1, "
+                    "31), 1) returns date(2023, 2, 28) and add_months(date(2024, 1, 31), 1) "
+                    "returns date(2024, 2, 29).",
                     True,
                 ),
                 (
-                    "Identifies that the all-zero case returns [] instead of a list of zeros "
-                    "of the same length.",
-                    False,
-                ),
-                (
-                    "The corrected code returns [0.0, 0.0, 0.0] for "
-                    "`normalize(x for x in [0, 0, 0])`.",
+                    "Negative n works across year boundaries: add_months(date(2024, 1, 15), "
+                    "-1) returns date(2023, 12, 15).",
                     True,
                 ),
+                ("add_months(date(2024, 5, 31), -15) returns date(2023, 2, 28).", False),
                 (
-                    "The corrected code returns [0.25, 0.75] for "
-                    "`normalize(x for x in [1, 3])`.",
+                    "States that the buggy add_months(date(2024, 11, 30), 1) raises "
+                    "ValueError rather than returning a date.",
                     False,
                 ),
             ),
         ),
-        verify_normalize,
+        verify_add_months,
     )
 
 
-SPLIT_BUGGY = """\
-def split_bill(total_cents, n):
-    share = round(total_cents / n)
-    return [share] * n
+RETRY_BUGGY = """\
+import time
+
+
+def retry(times=3, delay=0.1, exceptions=(Exception,)):
+    def decorator(fn):
+        def wrapper(*args, **kwargs):
+            for attempt in range(times):
+                try:
+                    return fn(*args, **kwargs)
+                except exceptions:
+                    time.sleep(delay * 2 ** attempt)
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorator
 """
 
-SPLIT_FIXED = """\
-def split_bill(total_cents, n):
-    if n < 1:
-        raise ValueError("n must be at least 1")
-    base, remainder = divmod(total_cents, n)
-    return [base + 1] * remainder + [base] * (n - remainder)
+RETRY_FIXED = """\
+import functools
+import time
+
+
+def retry(times=3, delay=0.1, exceptions=(Exception,)):
+    def decorator(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            for attempt in range(times):
+                try:
+                    return fn(*args, **kwargs)
+                except exceptions:
+                    if attempt == times - 1:
+                        raise
+                    time.sleep(delay * 2 ** attempt)
+        return wrapper
+    return decorator
 """
 
 
-def verify_split_bill() -> None:
-    buggy = load_function(SPLIT_BUGGY, "split_bill")
-    fixed = load_function(SPLIT_FIXED, "split_bill")
-    assert sum(buggy(100, 3)) == 99, "buggy version loses a cent"
-    assert sum(buggy(7, 2)) == 8, "buggy version overcharges (round-half-to-even: 3.5 -> 4)"
+def _run_retry(
+    code: str,
+    *,
+    times: int,
+    delay: float,
+    failures: int,
+    exc: type[Exception] = ValueError,
+    exceptions: tuple[type[Exception], ...] = (Exception,),
+) -> tuple[int, list[float], Any, Callable[[], Any]]:
+    namespace = load_namespace(code)
+    sleeps: list[float] = []
+    namespace["time"] = SimpleNamespace(sleep=sleeps.append)  # wrapper looks this up
+    calls = 0
+
+    def service() -> str:
+        """Talk to the flaky service."""
+        nonlocal calls
+        calls += 1
+        if calls <= failures:
+            raise exc(f"failure {calls}")
+        return "ok"
+
+    service.__name__ = "flaky"
+    decorate: Callable[[Callable[[], str]], Callable[[], Any]] = namespace["retry"](
+        times=times, delay=delay, exceptions=exceptions
+    )
+    flaky = decorate(service)
+
     try:
-        buggy(100, 0)
-    except ZeroDivisionError:
-        pass
-    else:
-        raise AssertionError("buggy version should raise ZeroDivisionError for n = 0")
-    assert fixed(100, 3) == [34, 33, 33]
-    assert fixed(7, 2) == [4, 3]
-    assert fixed(0, 4) == [0, 0, 0, 0]
-    for bad_n in (0, -2):
-        try:
-            fixed(100, bad_n)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"fixed version must raise ValueError for n = {bad_n}")
-    rng = random.Random(3)
-    for _ in range(5000):
-        total, n = rng.randint(0, 100_000), rng.randint(1, 40)
-        parts = fixed(total, n)
-        assert len(parts) == n and sum(parts) == total
-        assert max(parts) - min(parts) <= 1
-        assert parts == sorted(parts, reverse=True)
+        result: Any = flaky()
+    except Exception as error:  # noqa: BLE001 - recorded for the checks
+        result = error
+    return calls, sleeps, result, flaky
 
 
-def py_split_bill() -> SeedPrompt:
+def verify_retry() -> None:
+    calls, sleeps, result, _ = _run_retry(RETRY_BUGGY, times=3, delay=1, failures=99)
+    assert calls == 4 and sum(sleeps) == 7, "trace: buggy calls 4 times, sleeps 7 s"
+    calls, sleeps, result, flaky = _run_retry(RETRY_FIXED, times=3, delay=1, failures=99)
+    assert calls == 3 and sleeps == [1, 2]
+    assert isinstance(result, ValueError) and str(result) == "failure 3"
+    assert flaky.__name__ == "flaky" and flaky.__doc__ == "Talk to the flaky service."
+    calls, sleeps, result, _ = _run_retry(RETRY_FIXED, times=3, delay=0.5, failures=1)
+    assert (calls, sleeps, result) == (2, [0.5], "ok")
+    calls, sleeps, result, _ = _run_retry(
+        RETRY_FIXED, times=3, delay=1, failures=99, exc=TypeError, exceptions=(ValueError,)
+    )
+    assert calls == 1 and sleeps == [] and isinstance(result, TypeError)
+    calls, sleeps, result, _ = _run_retry(RETRY_FIXED, times=1, delay=1, failures=99)
+    assert calls == 1 and sleeps == [] and isinstance(result, ValueError)
+    for times in range(1, 6):
+        calls, sleeps, _, _ = _run_retry(RETRY_FIXED, times=times, delay=1, failures=99)
+        assert calls == times and sleeps == [2**k for k in range(times - 1)]
+
+
+def py_retry() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="py_03",
             domain="python_debugging",
             prompt_text=(
-                "`split_bill` splits an amount in integer cents among `n` people. The parts "
-                "must add up exactly to `total_cents`, any two parts may differ by at most "
-                "1 cent, and larger parts come first. It must raise `ValueError` when "
-                "`n < 1`.\n\n"
-                "Finance reports that splitting 100 cents three ways loses a cent, and "
-                "splitting 7 cents two ways overcharges by a cent. Fix it.\n\n"
-                + python_block(SPLIT_BUGGY)
+                "Our logs show more attempts than configured, and a long pause right before "
+                "the final error.\n\n"
+                "Spec: `@retry(times, delay, exceptions)` calls the function at most `times` "
+                "times in total. After the k-th failed attempt (k = 0, 1, ...) it sleeps "
+                "`delay * 2**k` seconds, except that it never sleeps after the last attempt. "
+                "If every attempt fails, the exception from the last attempt propagates to "
+                "the caller. Exceptions not listed in `exceptions` propagate immediately, "
+                "without retrying. The decorated function keeps its `__name__` and "
+                "`__doc__`.\n\n"
+                + python_block(RETRY_BUGGY)
+                + "\n\n1. Find every way the code violates the spec, and give a corrected "
+                "decorator.\n"
+                "2. With the buggy version, a function that always raises `ValueError` is "
+                "decorated with `@retry(times=3, delay=1)` and called once. How many times "
+                "is it called, and how many seconds does it sleep in total?"
             ),
             reference_solution=(
-                "Repeating one rounded share can only add up to the total when `total_cents` "
-                "is divisible by `n`. `round(100 / 3)` is 33, so the parts sum to 99; "
-                "`round(7 / 2)` is 4 (Python rounds halves to even), so the parts sum to 8. "
-                "`n = 0` raises `ZeroDivisionError` instead of `ValueError`.\n\n"
-                "Use integer division and give the remainder, one cent each, to the first "
-                "people:\n\n"
-                + python_block(SPLIT_FIXED)
-                + "\n\nChecks: `split_bill(100, 3)` gives `[34, 33, 33]`; `split_bill(7, 2)` "
-                "gives `[4, 3]`; `split_bill(100, 0)` raises `ValueError`."
+                "Three bugs:\n\n"
+                "1. The loop makes `times` attempts and then the line after it makes one "
+                "more, so the function runs `times + 1` times.\n"
+                "2. It sleeps after every failed attempt in the loop, including the last "
+                "one, which is the long pause before the final error.\n"
+                "3. `wrapper` is not decorated with `functools.wraps`, so the function loses "
+                "its `__name__` and `__doc__`.\n\n"
+                "Re-raise on the last attempt instead of sleeping, and drop the extra "
+                "call:\n\n"
+                + python_block(RETRY_FIXED)
+                + "\n\nWith `times=3, delay=1` an always-failing function is now called 3 "
+                "times, sleeps 1 + 2 = 3 seconds, and the third `ValueError` reaches the "
+                "caller.\n\n"
+                "2. The buggy version calls it 4 times (3 in the loop plus the final call) "
+                "and sleeps 1 + 2 + 4 = 7 seconds before the fourth call raises."
             ),
             rubric=rubric(
                 (
-                    "Explains that repeating one rounded per-person share cannot make the parts "
-                    "add up to the total when total_cents is not divisible by n.",
-                    False,
+                    "The corrected decorator calls an always-failing function exactly `times` "
+                    "times (3 calls for times=3).",
+                    True,
                 ),
-                ("The corrected code returns [34, 33, 33] for `split_bill(100, 3)`.", True),
-                ("The corrected code returns [4, 3] for `split_bill(7, 2)`.", True),
                 (
-                    "Computes the parts with integer arithmetic (`divmod`, or `//` and `%`), "
-                    "not floating-point division.",
+                    "Does not sleep after the final failed attempt: with times=3 and "
+                    "delay=1 the total sleep is 3 seconds (1 + 2).",
                     False,
                 ),
-                ("The corrected code raises ValueError for `split_bill(100, 0)`.", False),
+                (
+                    "When the last attempt fails, that attempt's exception propagates to the "
+                    "caller (re-raised, not swallowed, replaced, or followed by another "
+                    "call).",
+                    True,
+                ),
+                (
+                    "Uses functools.wraps (or equivalent) so the wrapper keeps the decorated "
+                    "function's __name__ and __doc__.",
+                    False,
+                ),
+                (
+                    "States that the buggy version calls the function 4 times and sleeps 7 "
+                    "seconds in total.",
+                    False,
+                ),
             ),
         ),
-        verify_split_bill,
+        verify_retry,
     )
 
 
-LOWER_BOUND_BUGGY = """\
-def lower_bound(arr, target):
-    lo, hi = 0, len(arr) - 1
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if arr[mid] < target:
-            lo = mid + 1
-        else:
-            hi = mid
-    return lo
+ASYNC_BUGGY = """\
+import asyncio
+
+
+class AsyncCache:
+    def __init__(self, fetch):
+        self._fetch = fetch  # async function: key -> value
+        self._values = {}
+
+    async def get(self, key):
+        if key not in self._values:
+            self._values[key] = await self._fetch(key)
+        return self._values[key]
 """
 
-LOWER_BOUND_FIXED = """\
-def lower_bound(arr, target):
-    lo, hi = 0, len(arr)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if arr[mid] < target:
-            lo = mid + 1
-        else:
-            hi = mid
-    return lo
+ASYNC_FIXED = """\
+import asyncio
+
+
+class AsyncCache:
+    def __init__(self, fetch):
+        self._fetch = fetch  # async function: key -> value
+        self._tasks = {}  # key -> task running or holding a successful fetch
+
+    async def get(self, key):
+        task = self._tasks.get(key)
+        if task is None:
+            task = asyncio.ensure_future(self._fetch(key))
+            self._tasks[key] = task
+            task.add_done_callback(lambda t: self._forget_failure(key, t))
+        # shield: cancelling one caller must not cancel the fetch the others share
+        return await asyncio.shield(task)
+
+    def _forget_failure(self, key, task):
+        failed = task.cancelled() or task.exception() is not None
+        if failed and self._tasks.get(key) is task:
+            del self._tasks[key]
 """
 
-
-def verify_lower_bound() -> None:
-    buggy = load_function(LOWER_BOUND_BUGGY, "lower_bound")
-    fixed = load_function(LOWER_BOUND_FIXED, "lower_bound")
-    assert buggy([1, 2, 3], 5) == 2, "buggy version can't return len(arr)"
-    assert fixed([1, 2, 3], 5) == 3
-    assert fixed([1, 2, 2, 2, 3], 2) == 1
-    assert fixed([], 7) == 0
-    assert fixed([1, 3], 2) == 1
-    assert "bisect" not in LOWER_BOUND_FIXED
-    rng = random.Random(4)
-    for _ in range(5000):
-        arr = sorted(rng.randint(0, 15) for _ in range(rng.randint(0, 12)))
-        target = rng.randint(-2, 17)
-        assert fixed(arr, target) == bisect.bisect_left(arr, target), (arr, target)
+ASYNC_NO_SHIELD = ASYNC_FIXED.replace("await asyncio.shield(task)", "await task")
 
 
-def py_lower_bound() -> SeedPrompt:
+async def _async_dedupes(cls: Any) -> bool:
+    calls: list[str] = []
+
+    async def fetch(key: str) -> str:
+        calls.append(key)
+        await asyncio.sleep(0.02)
+        return key.upper()
+
+    cache = cls(fetch)
+    results = await asyncio.gather(*(cache.get("a") for _ in range(5)))
+    again = await cache.get("a")
+    return results == ["A"] * 5 and again == "A" and len(calls) == 1
+
+
+async def _async_failure_not_cached(cls: Any) -> bool:
+    attempts = 0
+
+    async def flaky(key: str) -> str:
+        nonlocal attempts
+        attempts += 1
+        await asyncio.sleep(0.01)
+        if attempts == 1:
+            raise RuntimeError("backend down")
+        return "ok"
+
+    cache = cls(flaky)
+    results = await asyncio.gather(*(cache.get("k") for _ in range(3)), return_exceptions=True)
+    shared_failure = all(isinstance(r, RuntimeError) for r in results) and attempts == 1
+    retried = await cache.get("k") == "ok" and attempts == 2
+    return shared_failure and retried
+
+
+async def _async_keys_in_parallel(cls: Any) -> bool:
+    async def slow(key: str) -> str:
+        await asyncio.sleep(0.1)
+        return key
+
+    cache = cls(slow)
+    started = time.perf_counter()
+    await asyncio.gather(cache.get("a"), cache.get("b"), cache.get("c"))
+    return time.perf_counter() - started < 0.18
+
+
+async def _async_survives_cancellation(cls: Any) -> bool:
+    calls: list[str] = []
+
+    async def slow(key: str) -> int:
+        calls.append(key)
+        await asyncio.sleep(0.05)
+        return 42
+
+    cache = cls(slow)
+    first = asyncio.create_task(cache.get("x"))
+    second = asyncio.create_task(cache.get("x"))
+    await asyncio.sleep(0.01)
+    first.cancel()
+    results = await asyncio.gather(first, second, return_exceptions=True)
+    return (
+        isinstance(results[0], asyncio.CancelledError) and results[1] == 42 and len(calls) == 1
+    )
+
+
+def verify_async_cache() -> None:
+    buggy = load_function(ASYNC_BUGGY, "AsyncCache")
+    fixed = load_function(ASYNC_FIXED, "AsyncCache")
+    no_shield = load_function(ASYNC_NO_SHIELD, "AsyncCache")
+    assert not asyncio.run(_async_dedupes(buggy)), "buggy version fetches once per caller"
+    assert not asyncio.run(_async_failure_not_cached(buggy))
+    assert asyncio.run(_async_dedupes(fixed))
+    assert asyncio.run(_async_failure_not_cached(fixed))
+    assert asyncio.run(_async_keys_in_parallel(fixed))
+    assert asyncio.run(_async_survives_cancellation(fixed))
+    # Without shield, cancelling one caller kills the shared fetch: the check catches it.
+    assert asyncio.run(_async_dedupes(no_shield))
+    assert not asyncio.run(_async_survives_cancellation(no_shield))
+
+
+def py_async_cache() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="py_04",
             domain="python_debugging",
             prompt_text=(
-                "`lower_bound` must return the index of the first element `>= target` in a "
-                "sorted list, or `len(arr)` if every element is smaller (the same contract as "
-                "`bisect.bisect_left`). We use it to find where to insert new records, and "
-                "records larger than everything already in the list end up in the wrong "
-                "position. Find and fix the bug without using the `bisect` module.\n\n"
-                + python_block(LOWER_BOUND_BUGGY)
+                "Under load, our backend receives many identical requests for the same key "
+                "at the same moment, even though every service talks to it through this "
+                "cache.\n\n"
+                + python_block(ASYNC_BUGGY)
+                + "\n\nRequirements:\n\n"
+                "1. Concurrent `get` calls for the same key trigger exactly one `fetch`, and "
+                "all of them receive its result.\n"
+                "2. If that fetch raises, every waiting caller receives the exception, and "
+                "the failure is not cached: the next `get` for the key fetches again.\n"
+                "3. Different keys are fetched concurrently.\n"
+                "4. If one waiting caller is cancelled, the other callers still receive the "
+                "result.\n\n"
+                "Explain why the backend sees duplicate requests, and give a corrected class "
+                "that meets all four requirements."
             ),
             reference_solution=(
-                "`hi` starts at `len(arr) - 1`, so the search range never includes the "
-                "position after the last element and the function can never return "
-                "`len(arr)`: `lower_bound([1, 2, 3], 5)` gives 2 instead of 3. With the "
-                "half-open loop (`while lo < hi`, `hi = mid`), `hi` must start at "
-                "`len(arr)`:\n\n"
-                + python_block(LOWER_BOUND_FIXED)
-                + "\n\nChecks: `lower_bound([1, 2, 3], 5)` gives 3; "
-                "`lower_bound([1, 2, 2, 2, 3], 2)` gives 1; `lower_bound([], 7)` gives 0."
+                "The check and the store are separated by an `await`. Every caller that "
+                "arrives while the first fetch is in flight still sees the key missing and "
+                "starts its own fetch, so N concurrent callers make N backend requests.\n\n"
+                "Store the in-flight task before awaiting it, so later callers await the "
+                "same task. Drop the entry if the task fails, so failures aren't cached. "
+                "Wait through `asyncio.shield`, because cancelling a caller that awaits the "
+                "task directly would cancel the shared task for everyone. No global lock is "
+                "held across a fetch, so different keys proceed in parallel.\n\n"
+                + python_block(ASYNC_FIXED)
             ),
             rubric=rubric(
                 (
-                    "Identifies that `hi` starts at `len(arr) - 1`, so the function can never "
-                    "return `len(arr)`.",
+                    "Concurrent gets for the same key trigger exactly one fetch: the "
+                    "in-flight task or future is stored per key before it is awaited, and "
+                    "later callers await that same object.",
+                    True,
+                ),
+                (
+                    "A failed fetch is not cached: every caller waiting on it gets the "
+                    "exception, and the next get for that key fetches again.",
+                    True,
+                ),
+                (
+                    "Different keys are fetched concurrently (no single lock held across the "
+                    "fetch for all keys).",
                     False,
                 ),
-                ("The corrected code returns 3 for `lower_bound([1, 2, 3], 5)`.", True),
                 (
-                    "The corrected code returns 1 for `lower_bound([1, 2, 2, 2, 3], 2)` (the "
-                    "first of the duplicates).",
+                    "Cancelling one waiting caller does not cancel the shared fetch for the "
+                    "other callers (e.g. awaits asyncio.shield(task)).",
                     False,
                 ),
-                ("The corrected code returns 0 for `lower_bound([], 7)`.", False),
                 (
-                    "The fix does not use the `bisect` module or any other library search "
-                    "function.",
+                    "Explains the race: callers that arrive before the first fetch finishes "
+                    "all see the key missing, because the check and the store are separated "
+                    "by an await.",
                     False,
                 ),
             ),
         ),
-        verify_lower_bound,
+        verify_async_cache,
     )
 
 
@@ -482,193 +764,265 @@ def py_lower_bound() -> SeedPrompt:
 # ===========================================================================
 
 
-def _bayes() -> tuple[float, float, float]:
-    prevalence, sensitivity, specificity = 0.01, 0.95, 0.90
-    false_positive = 1 - specificity
-    p_positive = prevalence * sensitivity + (1 - prevalence) * false_positive
-    one = prevalence * sensitivity / p_positive
-    two_num = prevalence * sensitivity**2
-    two = two_num / (two_num + (1 - prevalence) * false_positive**2)
-    return p_positive, one, two
+def _pattern_race() -> tuple[float, float]:
+    """Value iteration on suffix states for HHT vs HTT: P(HHT first), E[flips]."""
+    states = ["", "H", "HH", "HT"]
+    win = {"HHT": 1.0, "HTT": 0.0}
+
+    def step(state: str, flip: str) -> str:
+        seq = state + flip
+        if seq in win:
+            return seq
+        for k in range(len(seq), -1, -1):  # longest suffix that is a pattern prefix
+            suffix = seq[len(seq) - k :]
+            if suffix in states:
+                return suffix
+        return ""
+
+    p = dict.fromkeys(states, 0.0)
+    e = dict.fromkeys(states, 0.0)
+    for _ in range(2000):
+        for s in states:
+            nxt = [step(s, f) for f in "HT"]
+            p[s] = sum(win[n] if n in win else p[n] for n in nxt) / 2
+            e[s] = 1 + sum(0.0 if n in win else e[n] for n in nxt) / 2
+    return p[""], e[""]
 
 
-def verify_bayes() -> None:
-    p_positive, one, two = _bayes()
-    assert math.isclose(p_positive, 0.1085)
-    assert f"{one * 100:.1f}" == "8.8" and f"{one * 100:.2f}" == "8.76"
-    assert f"{two * 100:.1f}" == "47.7"
+def verify_pattern_race() -> None:
+    p, e = _pattern_race()
+    assert math.isclose(p, float(Fraction(2, 3)), abs_tol=1e-12)
+    assert math.isclose(e, float(Fraction(16, 3)), abs_tol=1e-9)
+    assert f"{e:.2f}" == "5.33"
 
 
-def math_bayes() -> SeedPrompt:
+def math_pattern_race() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="math_01",
             domain="stem_math",
             prompt_text=(
-                "A screening test for a condition with 1% prevalence has 95% sensitivity and "
-                "90% specificity.\n\n"
-                "(a) A randomly selected person tests positive. What is the probability that "
-                "they have the condition?\n"
-                "(b) They take a second, independent test with the same sensitivity and "
-                "specificity (errors are independent given their true status), and it is also "
-                "positive. What is the probability now?\n\n"
-                "Give both answers as percentages to one decimal place."
+                "A fair coin is flipped repeatedly until either the pattern HHT or the "
+                "pattern HTT appears as three consecutive flips; the game then stops.\n\n"
+                "(a) What is the probability that HHT appears first?\n"
+                "(b) What is the expected number of flips until the game stops?\n\n"
+                "Give exact fractions."
             ),
             reference_solution=(
-                "(a) P(positive) = 0.01 × 0.95 + 0.99 × 0.10 = 0.0095 + 0.099 = 0.1085.\n"
-                "P(condition | positive) = 0.0095 / 0.1085 = 0.0876, so **8.8%**.\n\n"
-                "(b) Two positives: true-positive weight 0.01 × 0.95² = 0.009025; "
-                "false-positive weight 0.99 × 0.10² = 0.0099.\n"
-                "P(condition | two positives) = 0.009025 / (0.009025 + 0.0099) = 0.4769, so "
-                "**47.7%**. (Equivalently, use 8.76% from (a) as the prior and update once "
-                "more.)"
+                "Track the longest suffix of the flips that could still start a pattern: "
+                "states S (start), H, HH, HT.\n\n"
+                "Transitions: S→H on heads, S→S on tails. H→HH on heads, H→HT on tails. "
+                "HH→HH on heads, HH→HHT (win) on tails. HT→H on heads (the last flip is an "
+                "H), HT→HTT (loss) on tails.\n\n"
+                "(a) From HH, HHT is certain: p_HH = 1. p_HT = ½·p_H, and p_H = ½·1 + "
+                "½·p_HT = ½ + ¼·p_H, so p_H = 2/3. From S the first head leads to H, so "
+                "**P(HHT first) = 2/3**.\n\n"
+                "(b) E_HH = 2 (wait for a tail). E_HT = 1 + ½·E_H. E_H = 1 + ½·E_HH + "
+                "½·E_HT = 2.5 + ¼·E_H, so E_H = 10/3. E_S = 1 + ½·E_H + ½·E_S, so "
+                "E_S = 2 + E_H = **16/3 ≈ 5.33 flips**.\n\n"
+                "The patterns are not equally likely even though each has probability 1/8 "
+                "in any fixed block of three flips, because they overlap the flip history "
+                "differently."
             ),
             rubric=rubric(
                 (
-                    "Computes the probability of one positive test as 0.1085 (0.0095 true "
-                    "positives plus 0.099 false positives), or uses the equivalent counts.",
+                    "Sets up states by the relevant suffix of the flips so far (e.g. start, "
+                    "H, HH, HT) and notes that from HH the game must end with HHT.",
                     False,
                 ),
-                ("The final answer to (a) is 8.8% (8.76% unrounded).", True),
                 (
-                    "For (b), uses the (a) result as the new prior, or equivalently compares "
-                    "0.01 × 0.95² with 0.99 × 0.10².",
+                    "Notes that after HT, a head returns the process to state H (not to the "
+                    "start).",
                     False,
                 ),
-                ("The final answer to (b) is 47.7%.", True),
+                ("The answer to (a) is 2/3.", True),
+                ("The answer to (b) is 16/3 (about 5.33).", True),
                 (
-                    "Never states that the probability after one positive test equals the "
-                    "sensitivity (95%) or the specificity (90%).",
+                    "Does not conclude that the patterns are equally likely because each has "
+                    "probability 1/8 in a block of three flips.",
                     False,
                 ),
             ),
         ),
-        verify_bayes,
+        verify_pattern_race,
     )
 
 
-def _projectile() -> tuple[float, float, float, float]:
-    speed, angle_deg, height, g = 20.0, 30.0, 15.0, 9.81
-    vx = speed * math.cos(math.radians(angle_deg))
-    vy = speed * math.sin(math.radians(angle_deg))
-    t = (vy + math.sqrt(vy**2 + 2 * g * height)) / g
-    return vx, vy, t, vx * t
+TANK = {
+    "mass_kg": 200.0,
+    "c": 4186.0,
+    "element_kw": 3.0,
+    "efficiency": 0.90,
+    "ua": 15.0,
+    "room": 20.0,
+    "start": 15.0,
+    "target": 60.0,
+}
 
 
-def verify_projectile() -> None:
-    vx, vy, t, x = _projectile()
-    assert f"{vx:.1f}" == "17.3" and f"{vy:.1f}" == "10.0"
-    assert f"{t:.3g}" == "3.04"
-    assert f"{x:.3g}" == "52.7"
-    # Sanity: the root satisfies 0 = 15 + 10t - 4.905t^2, and the "ignore the cliff"
-    # mistake gives a clearly different time.
-    assert math.isclose(15 + vy * t - 0.5 * 9.81 * t**2, 0, abs_tol=1e-9)
-    assert f"{2 * vy / 9.81:.3g}" == "2.04"
+def _tank_closed_form() -> tuple[float, float, float, float]:
+    p_w = TANK["element_kw"] * 1000 * TANK["efficiency"]
+    tau = TANK["mass_kg"] * TANK["c"] / TANK["ua"]
+    t_ss = TANK["room"] + p_w / TANK["ua"]
+    seconds = tau * math.log((t_ss - TANK["start"]) / (t_ss - TANK["target"]))
+    return tau, t_ss, seconds / 3600, TANK["element_kw"] * seconds / 3600
 
 
-def math_projectile() -> SeedPrompt:
+def _tank_numerical_hours() -> float:
+    p_w = TANK["element_kw"] * 1000 * TANK["efficiency"]
+    temp, t, dt = TANK["start"], 0.0, 0.5
+    while temp < TANK["target"]:
+        dtemp = (p_w - TANK["ua"] * (temp - TANK["room"])) / (TANK["mass_kg"] * TANK["c"])
+        temp += dtemp * dt
+        t += dt
+    return t / 3600
+
+
+def verify_tank() -> None:
+    tau, t_ss, hours, kwh = _tank_closed_form()
+    assert math.isclose(t_ss, 200.0)
+    assert f"{tau:.0f}" == "55813" and f"{tau / 3600:.1f}" == "15.5"
+    assert f"{hours:.3g}" == "4.32" and f"{kwh:.3g}" == "13"  # 13.0 kWh
+    assert math.isclose(_tank_numerical_hours(), hours, rel_tol=1e-3)
+    no_loss = TANK["mass_kg"] * TANK["c"] * 45 / (2700 * 3600)
+    assert f"{no_loss:.3g}" == "3.88", "the ignore-losses shortcut gives a different answer"
+
+
+def math_tank() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="math_02",
             domain="stem_math",
             prompt_text=(
-                "A ball is launched at 20 m/s at 30° above the horizontal from the edge of a "
-                "cliff 15 m above flat ground. Take g = 9.81 m/s² and ignore air resistance.\n\n"
-                "(a) How long is the ball in the air before it hits the ground?\n"
-                "(b) How far from the base of the cliff does it land?\n\n"
+                "A 200 L electric water heater starts at 15 °C. Its 3.0 kW heating element "
+                "delivers heat to the water with 90% efficiency. The tank loses heat to the "
+                "20 °C room at a rate of UA·(T − 20 °C), with UA = 15 W/K. Take the water's "
+                "density as 1 kg/L and its specific heat as 4186 J/(kg·K), and treat the "
+                "water as well mixed.\n\n"
+                "(a) How long does it take to heat the water to 60 °C, in hours?\n"
+                "(b) How much electrical energy does the element use in that time, in kWh?\n\n"
                 "Give both answers to 3 significant figures."
             ),
             reference_solution=(
-                "Components: v_x = 20 cos 30° = 17.32 m/s, v_y = 20 sin 30° = 10.0 m/s.\n\n"
-                "(a) Taking up as positive with the ground at y = 0:\n"
-                "0 = 15 + 10t − 4.905t²  →  4.905t² − 10t − 15 = 0\n"
-                "t = (10 + √(100 + 294.3)) / 9.81 = (10 + 19.857) / 9.81 = **3.04 s** "
-                "(the other root is negative and is discarded). Using 2v_y/g = 2.04 s would "
-                "ignore the 15 m drop.\n\n"
-                "(b) x = v_x t = 17.32 × 3.0435 = **52.7 m**."
+                "Heat delivered: P = 0.90 × 3.0 kW = 2700 W. Mass: m = 200 kg.\n\n"
+                "Energy balance: m·c·dT/dt = P − UA·(T − 20).\n"
+                "Steady state: T_ss = 20 + 2700/15 = 200 °C. Time constant: "
+                "τ = m·c/UA = 200 × 4186 / 15 = 55,813 s (15.5 h).\n"
+                "Solution: T(t) = T_ss − (T_ss − T₀)·e^(−t/τ).\n\n"
+                "(a) 60 = 200 − 185·e^(−t/τ), so t = τ·ln(185/140) = 55,813 × 0.27871 = "
+                "15,556 s = **4.32 h**.\n\n"
+                "(b) The element draws 3.0 kW of electricity the whole time: 3.0 × 4.321 = "
+                "**13.0 kWh**.\n\n"
+                "Ignoring the heat loss gives 200 × 4186 × 45 / 2700 = 13,953 s = 3.88 h, "
+                "which is wrong."
             ),
             rubric=rubric(
+                ("Uses 2.7 kW (90% of 3.0 kW) as the heat delivered to the water.", False),
                 (
-                    "Resolves the launch velocity into v_x = 17.3 m/s and v_y = 10.0 m/s "
-                    "(to 3 significant figures).",
+                    "Writes the energy balance m·c·dT/dt = P − UA·(T − 20), or its "
+                    "exponential solution, rather than ignoring the heat loss.",
                     False,
                 ),
                 (
-                    "Sets up the vertical motion with the 15 m starting height, e.g. "
-                    "0 = 15 + 10t − 4.905t² (any consistent sign convention).",
+                    "Identifies the time constant m·c/UA ≈ 55,800 s (15.5 h) and the "
+                    "steady-state temperature of 200 °C, or equivalent quantities.",
                     False,
                 ),
-                ("Takes the positive root of the quadratic and discards the negative root.", False),
-                ("The time of flight is 3.04 s.", True),
-                ("The horizontal distance is 52.7 m.", True),
+                ("The time to reach 60 °C is 4.32 h.", True),
+                ("The electrical energy used is 13.0 kWh (3.0 kW × 4.32 h).", True),
             ),
         ),
-        verify_projectile,
+        verify_tank,
     )
 
 
-def _pump() -> tuple[float, float, float, float]:
-    flow_m3_per_h, head_m, efficiency, rho, g = 72.0, 25.0, 0.70, 1000.0, 9.81
-    hours, price_per_kwh = 8.0, 0.15
-    q = flow_m3_per_h / 3600
-    hydraulic_w = rho * g * q * head_m
-    electrical_kw = hydraulic_w / efficiency / 1000
-    cost = electrical_kw * hours * price_per_kwh
-    return q, hydraulic_w, electrical_kw, cost
+def _password_count_dp(length: int = 8, letters: int = 26, digits: int = 10) -> int:
+    # state: (type of last char, has a letter, has a digit) -> number of strings
+    counts: dict[tuple[str, bool, bool], int] = {
+        ("L", True, False): letters,
+        ("D", False, True): digits,
+    }
+    for _ in range(length - 1):
+        nxt: dict[tuple[str, bool, bool], int] = {}
+        for (last, has_l, has_d), n in counts.items():
+            # A letter may follow anything except the same letter; same for digits.
+            to_letter = letters - 1 if last == "L" else letters
+            to_digit = digits - 1 if last == "D" else digits
+            for key, ways in (
+                (("L", True, has_d), to_letter),
+                (("D", has_l, True), to_digit),
+            ):
+                nxt[key] = nxt.get(key, 0) + n * ways
+        counts = nxt
+    return sum(n for (_, has_l, has_d), n in counts.items() if has_l and has_d)
 
 
-def verify_pump() -> None:
-    q, hydraulic_w, electrical_kw, cost = _pump()
-    assert math.isclose(q, 0.02)
-    assert math.isclose(hydraulic_w, 4905.0)
-    assert f"{electrical_kw:.3g}" == "7.01"
-    assert f"{cost:.2f}" == "8.41"
-    assert f"{electrical_kw * 8:.1f}" == "56.1"
-    # The "multiply by efficiency" mistake gives clearly different answers.
-    assert f"{hydraulic_w * 0.7 / 1000:.3g}" == "3.43"
+def verify_passwords() -> None:
+    total = 36 * 35**7
+    assert total == 2_316_214_687_500
+    answer = total - 26 * 25**7 - 10 * 9**7
+    assert answer == 2_157_475_451_560
+    assert _password_count_dp() == answer
+    assert _password_count_dp(length=3, letters=2, digits=1) == sum(
+        1
+        for a in "ab0"
+        for b in "ab0"
+        for c in "ab0"
+        if a != b and b != c and any(x.isdigit() for x in (a, b, c))
+        and any(x.isalpha() for x in (a, b, c))
+    )
 
 
-def math_pump() -> SeedPrompt:
+def math_passwords() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="math_03",
             domain="stem_math",
             prompt_text=(
-                "A pump lifts water from a reservoir to a tank 25 m higher at a steady "
-                "72 m³/h. The pump and motor together are 70% efficient. Take the density of "
-                "water as 1000 kg/m³ and g = 9.81 m/s², and ignore pipe friction.\n\n"
-                "(a) How much electrical power does the pump draw, in kW?\n"
-                "(b) What does it cost to run for 8 hours at $0.15 per kWh?\n\n"
-                "Give (a) to 3 significant figures and (b) to the nearest cent."
+                "How many 8-character strings can be formed from the 26 lowercase letters "
+                "and the 10 digits such that:\n\n"
+                "- the string contains at least one letter and at least one digit, and\n"
+                "- no two adjacent characters are identical?\n\n"
+                "Give the exact integer."
             ),
             reference_solution=(
-                "Flow rate: Q = 72 / 3600 = 0.02 m³/s.\n\n"
-                "Hydraulic power: P = ρgQH = 1000 × 9.81 × 0.02 × 25 = 4905 W.\n\n"
-                "(a) The motor must supply more than the water receives, so divide by the "
-                "efficiency: 4905 / 0.70 = 7007 W = **7.01 kW**. (Multiplying by 0.70 instead "
-                "would give 3.43 kW.)\n\n"
-                "(b) Energy: 7.007 kW × 8 h = 56.06 kWh. Cost: 56.06 × $0.15 = **$8.41**."
+                "Count strings with no two adjacent identical characters, then remove those "
+                "with no digit or no letter. The removed strings must obey the same "
+                "adjacency rule.\n\n"
+                "- No adjacent repeats: 36 × 35⁷ = 36 × 64,339,296,875 = "
+                "2,316,214,687,500.\n"
+                "- All letters, no adjacent repeats: 26 × 25⁷ = 158,691,406,250.\n"
+                "- All digits, no adjacent repeats: 10 × 9⁷ = 47,829,690.\n\n"
+                "The all-letter and all-digit sets are disjoint, so nothing is added back:\n\n"
+                "2,316,214,687,500 − 158,691,406,250 − 47,829,690 = "
+                "**2,157,475,451,560**."
             ),
             rubric=rubric(
-                ("Converts the flow rate to 0.02 m³/s.", False),
-                ("Computes the hydraulic power as ρgQH = 4905 W (4.91 kW).", False),
                 (
-                    "Divides the hydraulic power by the efficiency (does not multiply by it) "
-                    "to get the electrical power.",
+                    "Counts strings with no two adjacent identical characters as 36 × 35⁷.",
                     False,
                 ),
-                ("The electrical power is 7.01 kW.", True),
-                ("The cost of running for 8 hours is $8.41.", True),
+                (
+                    "Subtracts the all-letter strings (26 × 25⁷) and the all-digit strings "
+                    "(10 × 9⁷), applying the same no-repeat rule to them.",
+                    False,
+                ),
+                (
+                    "Notes that the all-letter and all-digit sets are disjoint, so nothing "
+                    "is added back.",
+                    False,
+                ),
+                ("The final answer is 2,157,475,451,560.", True),
+                ("States that 36 × 35⁷ = 2,316,214,687,500.", False),
             ),
         ),
-        verify_pump,
+        verify_passwords,
     )
 
 
 # ===========================================================================
 # SQL (verified in SQLite; the queries use syntax PostgreSQL also accepts)
 # ===========================================================================
-
 
 Rows = dict[str, list[tuple[Any, ...]]]
 
@@ -688,7 +1042,7 @@ def run_sql(schema: str, rows: Rows, query: str) -> list[tuple[Any, ...]]:
 
 def verify_sql(
     schema: str,
-    rows: dict[str, list[tuple[Any, ...]]],
+    rows: Rows,
     reference: str,
     expected: list[tuple[Any, ...]],
     traps: dict[str, str],
@@ -701,122 +1055,171 @@ def verify_sql(
 
 
 SQL1_SCHEMA = """\
-CREATE TABLE departments (
-    id   INTEGER PRIMARY KEY,
-    name TEXT NOT NULL
-);
-CREATE TABLE employees (
-    id            INTEGER PRIMARY KEY,
-    name          TEXT NOT NULL,
-    department_id INTEGER REFERENCES departments (id),
-    salary        NUMERIC NOT NULL
+CREATE TABLE page_views (
+    id        INTEGER PRIMARY KEY,
+    user_id   INTEGER NOT NULL,
+    viewed_at BIGINT  NOT NULL,  -- Unix time in seconds
+    url       TEXT    NOT NULL
 );
 """
 
-SQL1_ROWS: dict[str, list[tuple[Any, ...]]] = {
-    "departments": [(1, "Engineering"), (2, "Sales"), (3, "Legal"), (4, "Research")],
-    "employees": [
-        (1, "Ava", 1, 185000),
-        (2, "Ben", 1, 185000),
-        (3, "Cara", 1, 150000),
-        (4, "Dan", 2, 120000),
-        (5, "Eve", 2, 95000),
-        (6, "Finn", 3, 130000),
-        (7, "Gus", None, 250000),
-        (8, "Hana", 3, 129999),
-    ],
+SQL1_ROWS: Rows = {
+    "page_views": [
+        (1, 1, 0, "/"),
+        (2, 1, 600, "/pricing"),
+        (3, 1, 2400, "/docs"),  # exactly 1800 s after the previous view
+        (4, 1, 3600, "/docs/api"),
+        (5, 1, 4800, "/docs/sdk"),
+        (6, 1, 6000, "/signup"),  # 6000 s after the session's first view
+        (7, 1, 7801, "/"),  # 1801 s gap: new session
+        (8, 1, 7801, "/blog"),  # same second as the previous view
+        (9, 1, 9000, "/blog/post"),
+        (10, 2, 6100, "/"),  # 100 s after another user's view
+        (11, 2, 8000, "/pricing"),  # 1900 s gap: new session
+        (12, 2, 9500, "/signup"),
+        (13, 3, 50, "/"),
+    ]
 }
 
 SQL1_REFERENCE = """\
-SELECT d.name AS department_name,
-       e.name AS employee_name,
-       e.salary
-FROM (
-    SELECT name,
-           department_id,
-           salary,
-           RANK() OVER (PARTITION BY department_id ORDER BY salary DESC) AS salary_rank
-    FROM employees
-    WHERE department_id IS NOT NULL
-) AS e
-JOIN departments AS d ON d.id = e.department_id
-WHERE e.salary_rank = 1
-ORDER BY d.name, e.name;
+WITH flagged AS (
+    SELECT id,
+           user_id,
+           viewed_at,
+           CASE
+               WHEN viewed_at - LAG(viewed_at) OVER w <= 1800 THEN 0
+               ELSE 1  -- also the user's first view, where LAG is NULL
+           END AS new_session
+    FROM page_views
+    WINDOW w AS (PARTITION BY user_id ORDER BY viewed_at, id)
+),
+numbered AS (
+    SELECT user_id,
+           viewed_at,
+           SUM(new_session) OVER (
+               PARTITION BY user_id
+               ORDER BY viewed_at, id
+               ROWS UNBOUNDED PRECEDING
+           ) AS session_number
+    FROM flagged
+)
+SELECT user_id,
+       session_number,
+       MIN(viewed_at) AS session_start,
+       MAX(viewed_at) AS session_end,
+       COUNT(*) AS view_count
+FROM numbered
+GROUP BY user_id, session_number
+ORDER BY user_id, session_number;
 """
 
 SQL1_TRAPS = {
-    "ROW_NUMBER drops ties": SQL1_REFERENCE.replace("RANK()", "ROW_NUMBER()"),
-    "maximum over the whole company": """\
-SELECT d.name, e.name, e.salary
-FROM employees AS e JOIN departments AS d ON d.id = e.department_id
-WHERE e.salary = (SELECT MAX(salary) FROM employees)
-ORDER BY d.name, e.name;
+    "a gap of exactly 1800 s starts a new session": SQL1_REFERENCE.replace(
+        "<= 1800 THEN 0", "< 1800 THEN 0"
+    ),
+    "LAG not partitioned by user": SQL1_REFERENCE.replace(
+        "WINDOW w AS (PARTITION BY user_id ORDER BY viewed_at, id)",
+        "WINDOW w AS (ORDER BY viewed_at, id)",
+    ),
+    "first view not counted as a session start": SQL1_REFERENCE.replace(
+        "WHEN viewed_at - LAG(viewed_at) OVER w <= 1800 THEN 0\n"
+        "               ELSE 1  -- also the user's first view, where LAG is NULL",
+        "WHEN viewed_at - LAG(viewed_at) OVER w > 1800 THEN 1\n               ELSE 0",
+    ),
+    "fixed 30-minute buckets": """\
+SELECT user_id,
+       DENSE_RANK() OVER (PARTITION BY user_id ORDER BY viewed_at / 1800) AS session_number,
+       MIN(viewed_at), MAX(viewed_at), COUNT(*)
+FROM page_views
+GROUP BY user_id, viewed_at / 1800
+ORDER BY user_id, session_number;
+""",
+    "gap measured from the session's first view": """\
+WITH firsts AS (
+    SELECT user_id, viewed_at,
+           viewed_at - MIN(viewed_at) OVER (PARTITION BY user_id) AS since_first
+    FROM page_views
+)
+SELECT user_id, since_first / 1801 + 1 AS session_number,
+       MIN(viewed_at), MAX(viewed_at), COUNT(*)
+FROM firsts
+GROUP BY user_id, since_first / 1801
+ORDER BY user_id, session_number;
 """,
 }
 
 
 def _sql1_expected() -> list[tuple[Any, ...]]:
-    depts = dict(SQL1_ROWS["departments"])
-    best: dict[int, int] = {}
-    for _, _, dept, salary in SQL1_ROWS["employees"]:
-        if dept is not None:
-            best[dept] = max(best.get(dept, salary), salary)
-    rows = [
-        (depts[dept], name, salary)
-        for _, name, dept, salary in SQL1_ROWS["employees"]
-        if dept is not None and salary == best[dept]
-    ]
-    return sorted(rows, key=lambda r: (r[0], r[1]))
+    by_user: dict[int, list[tuple[int, int]]] = {}
+    for view_id, user, ts, _ in SQL1_ROWS["page_views"]:
+        by_user.setdefault(user, []).append((ts, view_id))
+    rows: list[tuple[Any, ...]] = []
+    for user in sorted(by_user):
+        sessions: list[list[int]] = []
+        previous: int | None = None
+        for ts, _ in sorted(by_user[user]):
+            if previous is None or ts - previous > 1800:
+                sessions.append([])
+            sessions[-1].append(ts)
+            previous = ts
+        for number, views in enumerate(sessions, start=1):
+            rows.append((user, number, views[0], views[-1], len(views)))
+    return rows
 
 
-def sql_top_earners() -> SeedPrompt:
+def sql_sessions() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="sql_01",
             domain="sql",
             prompt_text=(
                 "Schema (PostgreSQL):\n\n" + sql_block(SQL1_SCHEMA) + "\n\n"
-                "Write one query that returns the highest-paid employee(s) of every department, "
-                "with columns `department_name`, `employee_name`, `salary`.\n\n"
-                "- If several employees tie for the top salary in a department, return all of "
-                "them.\n"
-                "- Departments with no employees must not appear.\n"
-                "- Ignore employees whose `department_id` is NULL.\n"
-                "- Order by `department_name`, then `employee_name`."
+                "A *session* is a maximal run of one user's page views in which each view "
+                "comes at most 30 minutes (1800 seconds) after that user's previous view. A "
+                "gap of more than 1800 seconds starts a new session. Several views can share "
+                "the same `viewed_at`.\n\n"
+                "Write one query that returns one row per session: `user_id`, "
+                "`session_number` (1, 2, ... in time order for each user), `session_start` "
+                "and `session_end` (the `viewed_at` of the session's first and last view), "
+                "and `view_count`. Order by `user_id`, then `session_number`."
             ),
             reference_solution=(
-                "Rank salaries within each department and keep rank 1. `RANK()` (or "
-                "`DENSE_RANK()`) gives tied salaries the same rank, so every tied top earner is "
-                "kept; `ROW_NUMBER()` would keep only one of them. The inner join to "
-                "`departments` drops employees without a department and departments without "
-                "employees.\n\n"
-                + sql_block(SQL1_REFERENCE)
-                + "\n\nAn equivalent alternative joins each employee to "
-                "`MAX(salary)` computed per `department_id`."
+                "Flag each view that starts a session: the user's first view (where `LAG` "
+                "is NULL) or a view more than 1800 s after the same user's previous view. "
+                "A running sum of the flags then numbers the sessions 1, 2, .... Compare "
+                "with the *previous view*, not with the session's first view: a chain of "
+                "views 20 minutes apart is one long session. A gap of exactly 1800 s does "
+                "not start a new session. Partition every window by `user_id` so one "
+                "user's views never affect another's.\n\n" + sql_block(SQL1_REFERENCE)
             ),
             rubric=rubric(
                 (
-                    "Returns every employee tied for the top salary in a department (RANK, "
-                    "DENSE_RANK, or a comparison with MAX(salary) per department), not just "
-                    "one (ROW_NUMBER or LIMIT 1 per department fails).",
+                    "Compares each view with the same user's previous view (LAG partitioned "
+                    "by user_id and ordered by viewed_at), not with the session's first "
+                    "view, a fixed time bucket, or another user's view.",
                     True,
                 ),
                 (
-                    "Computes the maximum per department (PARTITION BY or GROUP BY "
-                    "department), not over the whole company.",
+                    "Starts a new session only when the gap is strictly greater than 1800 "
+                    "seconds; a gap of exactly 1800 seconds stays in the same session.",
+                    False,
+                ),
+                (
+                    "Numbers sessions with a running sum (or equivalent) of new-session "
+                    "flags, so each user's first view is in session 1 and later sessions "
+                    "are 2, 3, ....",
                     True,
                 ),
                 (
-                    "Does not select non-aggregated employee columns next to a GROUP BY "
-                    "without aggregating them (no reliance on MySQL-style loose GROUP BY).",
+                    "view_count counts every view in the session, including views that "
+                    "share the same viewed_at.",
                     False,
                 ),
                 (
-                    "Excludes employees with a NULL department_id and departments with no "
-                    "employees (inner join or equivalent).",
+                    "Returns session_start and session_end as the first and last viewed_at "
+                    "of each session, ordered by user_id, then session_number.",
                     False,
                 ),
-                ("Orders the result by department_name, then employee_name.", False),
             ),
         ),
         lambda: verify_sql(SQL1_SCHEMA, SQL1_ROWS, SQL1_REFERENCE, _sql1_expected(), SQL1_TRAPS),
@@ -829,287 +1232,310 @@ CREATE TABLE customers (
     name TEXT NOT NULL
 );
 CREATE TABLE orders (
-    id          INTEGER PRIMARY KEY,
-    customer_id INTEGER NOT NULL REFERENCES customers (id),
-    order_date  DATE NOT NULL,
-    amount      NUMERIC NOT NULL
+    id           INTEGER PRIMARY KEY,
+    customer_id  INTEGER NOT NULL REFERENCES customers (id),
+    amount_cents INTEGER NOT NULL
+);
+CREATE TABLE payments (  -- zero or more partial payments per order
+    id           INTEGER PRIMARY KEY,
+    order_id     INTEGER NOT NULL REFERENCES orders (id),
+    amount_cents INTEGER NOT NULL
+);
+CREATE TABLE shipments (  -- zero or more packages per order
+    id         INTEGER PRIMARY KEY,
+    order_id   INTEGER NOT NULL REFERENCES orders (id),
+    shipped_at TIMESTAMP NOT NULL
 );
 """
 
-# Verification-only DDL: in SQLite `INTEGER PRIMARY KEY` makes `id` the rowid, so table
-# scans return rows in id order and an arbitrary tie-break would happen to look right.
-# `INT PRIMARY KEY` keeps insertion order instead; same-day orders are inserted in
-# reverse id order below, so only an explicit `id` tie-breaker gives the right answer.
-SQL2_FIXTURE_SCHEMA = SQL2_SCHEMA.replace(
-    "    id          INTEGER PRIMARY KEY,", "    id          INT PRIMARY KEY,"
-)
-
-SQL2_ROWS: dict[str, list[tuple[Any, ...]]] = {
-    "customers": [(1, "Ana"), (2, "Bo"), (3, "Cy"), (4, "Di")],
-    "orders": [
-        (12, 1, "2025-03-01", 30),
-        (11, 1, "2025-01-15", 20),
-        (10, 1, "2025-03-01", 50),
-        (13, 2, "2025-02-02", 40),
-        (15, 4, "2025-05-05", 12),
-        (14, 4, "2025-05-05", 10),
+SQL2_ROWS: Rows = {
+    "customers": [(1, "Acme"), (2, "Birch"), (3, "Cobalt"), (4, "Dune")],
+    "orders": [(100, 1, 5000), (101, 1, 5000), (102, 2, 12000), (103, 3, 3000)],
+    "payments": [(1, 100, 2000), (2, 100, 2000), (3, 100, 1000), (4, 102, 4000)],
+    "shipments": [
+        (1, 100, "2025-01-06 09:00:00"),
+        (2, 100, "2025-01-08 09:00:00"),
+        (3, 101, "2025-02-09 09:00:00"),
+        (4, 102, "2025-03-01 09:00:00"),
+        (5, 102, "2025-03-02 09:00:00"),
+        (6, 102, "2025-03-03 09:00:00"),
     ],
 }
 
 SQL2_REFERENCE = """\
 SELECT c.id AS customer_id,
        c.name,
-       o.id AS second_order_id
+       COUNT(o.id) AS order_count,
+       SUM(o.amount_cents) AS total_ordered_cents,
+       COALESCE(SUM(p.paid_cents), 0) AS total_paid_cents,
+       SUM(o.amount_cents) - COALESCE(SUM(p.paid_cents), 0) AS outstanding_cents,
+       COALESCE(SUM(s.packages), 0) AS package_count
 FROM customers AS c
+JOIN orders AS o ON o.customer_id = c.id
 LEFT JOIN (
-    SELECT id,
-           customer_id,
-           ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date, id) AS order_number
-    FROM orders
-) AS o
-    ON o.customer_id = c.id
-   AND o.order_number = 2
-ORDER BY c.id;
+    SELECT order_id, SUM(amount_cents) AS paid_cents
+    FROM payments
+    GROUP BY order_id
+) AS p ON p.order_id = o.id
+LEFT JOIN (
+    SELECT order_id, COUNT(*) AS packages
+    FROM shipments
+    GROUP BY order_id
+) AS s ON s.order_id = o.id
+GROUP BY c.id, c.name
+ORDER BY outstanding_cents DESC, c.id;
 """
 
 SQL2_TRAPS = {
-    "filter in WHERE drops customers": """\
-SELECT c.id, c.name, o.id
+    "three-way join multiplies rows": """\
+SELECT c.id, c.name, COUNT(DISTINCT o.id), SUM(o.amount_cents),
+       COALESCE(SUM(p.amount_cents), 0) AS paid,
+       SUM(o.amount_cents) - COALESCE(SUM(p.amount_cents), 0) AS outstanding,
+       COUNT(DISTINCT s.id)
 FROM customers AS c
-LEFT JOIN (
-    SELECT id, customer_id,
-           ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date, id) AS order_number
-    FROM orders
-) AS o ON o.customer_id = c.id
-WHERE o.order_number = 2
-ORDER BY c.id;
+JOIN orders AS o ON o.customer_id = c.id
+LEFT JOIN payments AS p ON p.order_id = o.id
+LEFT JOIN shipments AS s ON s.order_id = o.id
+GROUP BY c.id, c.name
+ORDER BY outstanding DESC, c.id;
 """,
-    "RANK by date alone gives same-day orders the same number": SQL2_REFERENCE.replace(
-        "ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date, id)",
-        "RANK() OVER (PARTITION BY customer_id ORDER BY order_date)",
+    "SUM(DISTINCT ...) drops equal amounts": """\
+SELECT c.id, c.name, COUNT(DISTINCT o.id), SUM(DISTINCT o.amount_cents),
+       COALESCE(SUM(DISTINCT p.amount_cents), 0) AS paid,
+       SUM(DISTINCT o.amount_cents) - COALESCE(SUM(DISTINCT p.amount_cents), 0) AS outstanding,
+       COUNT(DISTINCT s.id)
+FROM customers AS c
+JOIN orders AS o ON o.customer_id = c.id
+LEFT JOIN payments AS p ON p.order_id = o.id
+LEFT JOIN shipments AS s ON s.order_id = o.id
+GROUP BY c.id, c.name
+ORDER BY outstanding DESC, c.id;
+""",
+    "NULL instead of 0 for unpaid customers": SQL2_REFERENCE.replace(
+        "COALESCE(SUM(p.paid_cents), 0)", "SUM(p.paid_cents)"
     ),
-    "ordering by id alone ignores the date": SQL2_REFERENCE.replace(
-        "ORDER BY order_date, id", "ORDER BY id"
-    ),
-    "no tie-breaker for same-day orders": SQL2_REFERENCE.replace(
-        "ORDER BY order_date, id", "ORDER BY order_date"
-    ),
-    "tie-breaker on a column that is constant per customer": SQL2_REFERENCE.replace(
-        "ORDER BY order_date, id", "ORDER BY order_date, customer_id"
+    "customers without orders included": SQL2_REFERENCE.replace(
+        "JOIN orders AS o ON o.customer_id = c.id",
+        "LEFT JOIN orders AS o ON o.customer_id = c.id",
     ),
 }
 
 
 def _sql2_expected() -> list[tuple[Any, ...]]:
+    paid: dict[int, int] = {}
+    for _, order_id, cents in SQL2_ROWS["payments"]:
+        paid[order_id] = paid.get(order_id, 0) + cents
+    packages: dict[int, int] = {}
+    for _, order_id, _ in SQL2_ROWS["shipments"]:
+        packages[order_id] = packages.get(order_id, 0) + 1
     rows = []
     for cid, name in SQL2_ROWS["customers"]:
-        orders = sorted((date, oid) for oid, c, date, _ in SQL2_ROWS["orders"] if c == cid)
-        rows.append((cid, name, orders[1][1] if len(orders) >= 2 else None))
-    return rows
+        orders = [(oid, cents) for oid, c, cents in SQL2_ROWS["orders"] if c == cid]
+        if not orders:
+            continue
+        ordered = sum(cents for _, cents in orders)
+        total_paid = sum(paid.get(oid, 0) for oid, _ in orders)
+        boxes = sum(packages.get(oid, 0) for oid, _ in orders)
+        rows.append((cid, name, len(orders), ordered, total_paid, ordered - total_paid, boxes))
+    return sorted(rows, key=lambda r: (-r[5], r[0]))
 
 
-def sql_second_order() -> SeedPrompt:
+def sql_balances() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="sql_02",
             domain="sql",
             prompt_text=(
                 "Schema (PostgreSQL):\n\n" + sql_block(SQL2_SCHEMA) + "\n\n"
-                "Write one query that returns, for every customer, `customer_id`, `name` and "
-                "`second_order_id`: the id of the customer's second order by `order_date`, "
-                "breaking ties between orders on the same date by the lower order id.\n\n"
-                "- Customers with fewer than two orders (including none) must appear with "
-                "`second_order_id` NULL.\n"
-                "- Return exactly one row per customer, ordered by `customer_id`."
+                "Write one query that returns, for every customer who has placed at least "
+                "one order: `customer_id`, `name`, `order_count`, `total_ordered_cents` "
+                "(sum of their order amounts), `total_paid_cents` (sum of all payments on "
+                "their orders, 0 if none), `outstanding_cents` (`total_ordered_cents − "
+                "total_paid_cents`) and `package_count` (number of shipments for their "
+                "orders). Order by `outstanding_cents` descending, then `customer_id`."
             ),
             reference_solution=(
-                "Number each customer's orders with `ROW_NUMBER()` ordered by `order_date` "
-                "and then `id`, so same-day orders still get distinct numbers (`RANK()` "
-                "ordered by `order_date` alone would give them the same number). Put the "
-                "`order_number = 2` condition in the `LEFT JOIN`'s `ON` clause: in a "
-                "`WHERE` clause it would remove the customers who have no second order.\n\n"
-                + sql_block(SQL2_REFERENCE)
+                "Payments and shipments are both one-to-many from orders. Joining both "
+                "directly to `orders` multiplies the rows: an order with 3 payments and 2 "
+                "shipments appears 6 times, inflating every sum. `COUNT(DISTINCT ...)` "
+                "fixes the counts but not the sums, and `SUM(DISTINCT ...)` is also wrong, "
+                "because it drops legitimately equal amounts (two orders or two payments of "
+                "the same value). Aggregate payments and shipments per order first, then "
+                "join one row per order.\n\n" + sql_block(SQL2_REFERENCE)
             ),
             rubric=rubric(
                 (
-                    "Numbers each customer's orders by order_date with the order id as the "
-                    "tie-breaker (e.g. ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY "
-                    "order_date, id)).",
+                    "Aggregates payments and shipments per order (subqueries, CTEs, or "
+                    "correlated subqueries) before combining them, so joining both tables "
+                    "does not multiply rows.",
                     True,
                 ),
                 (
-                    "Two orders on the same date get different numbers: ROW_NUMBER, or "
-                    "RANK/DENSE_RANK with the order id in the ORDER BY. RANK or DENSE_RANK "
-                    "ordered by order_date alone fails.",
+                    "total_ordered_cents and total_paid_cents are not inflated when an order "
+                    "has several payments and several shipments (no plain three-way join "
+                    "followed by SUM).",
+                    True,
+                ),
+                (
+                    "Does not use SUM(DISTINCT ...) to undo the duplication, which would drop "
+                    "legitimately equal amounts.",
                     False,
                 ),
                 (
-                    "Customers with zero or one order appear with a NULL second_order_id "
-                    "(LEFT JOIN from customers with the second-order condition in the ON "
-                    "clause, or equivalent).",
-                    True,
+                    "Customers whose orders have no payments get total_paid_cents 0 and "
+                    "outstanding_cents equal to total_ordered_cents (COALESCE or equivalent).",
+                    False,
                 ),
-                ("Returns exactly one row per customer.", False),
-                ("Orders the result by customer_id.", False),
+                (
+                    "order_count and package_count count orders and shipments, not joined "
+                    "rows, and customers without orders are excluded.",
+                    False,
+                ),
             ),
         ),
-        lambda: verify_sql(
-            SQL2_FIXTURE_SCHEMA, SQL2_ROWS, SQL2_REFERENCE, _sql2_expected(), SQL2_TRAPS
-        ),
+        lambda: verify_sql(SQL2_SCHEMA, SQL2_ROWS, SQL2_REFERENCE, _sql2_expected(), SQL2_TRAPS),
     )
 
 
 SQL3_SCHEMA = """\
-CREATE TABLE products (
-    id   INTEGER PRIMARY KEY,
-    name TEXT NOT NULL
+CREATE TABLE price_history (
+    id          INTEGER PRIMARY KEY,
+    product_id  INTEGER NOT NULL,
+    price_cents INTEGER NOT NULL,
+    valid_from  TIMESTAMP NOT NULL,  -- the price applies from this moment on
+    UNIQUE (product_id, valid_from)
 );
 CREATE TABLE orders (
     id         INTEGER PRIMARY KEY,
-    created_at TIMESTAMP NOT NULL,
-    status     TEXT NOT NULL  -- 'paid', 'refunded' or 'cancelled'
-);
-CREATE TABLE order_items (
-    id         INTEGER PRIMARY KEY,
-    order_id   INTEGER NOT NULL REFERENCES orders (id),
-    product_id INTEGER NOT NULL REFERENCES products (id),
-    quantity   INTEGER NOT NULL
+    product_id INTEGER NOT NULL,
+    quantity   INTEGER NOT NULL,
+    ordered_at TIMESTAMP NOT NULL
 );
 """
 
-SQL3_ROWS: dict[str, list[tuple[Any, ...]]] = {
-    "products": [(1, "Widget"), (2, "Gadget"), (3, "Gizmo"), (4, "Doohickey"), (5, "Sprocket")],
-    "orders": [
-        (100, "2025-01-10 09:00:00", "paid"),
-        (101, "2025-06-01 12:00:00", "refunded"),
-        (102, "2025-12-31 18:30:00", "paid"),
-        (103, "2024-12-31 23:59:59", "paid"),
-        (104, "2026-01-01 00:00:00", "paid"),
-        (105, "2025-07-04 08:00:00", "cancelled"),
-        (106, "2025-03-03 10:00:00", "paid"),
+SQL3_ROWS: Rows = {
+    "price_history": [
+        (1, 1, 1000, "2025-01-01 00:00:00"),
+        (2, 1, 1200, "2025-03-01 00:00:00"),
+        (3, 1, 900, "2025-06-01 00:00:00"),  # a price cut
+        (4, 2, 500, "2025-02-01 00:00:00"),
     ],
-    "order_items": [
-        (1, 100, 1, 3),
-        (2, 102, 1, 2),
-        (3, 101, 2, 7),
-        (4, 106, 2, 1),
-        (5, 103, 3, 4),
-        (6, 104, 3, 6),
-        (7, 102, 4, 2),
-        (8, 105, 4, 9),
+    "orders": [
+        (1, 1, 2, "2024-12-31 23:00:00"),  # before the first price
+        (2, 1, 1, "2025-02-10 09:30:00"),
+        (3, 1, 3, "2025-03-01 00:00:00"),  # exactly when a new price starts
+        (4, 1, 1, "2025-07-15 12:00:00"),  # after the price cut
+        (5, 2, 3, "2025-05-05 08:00:00"),
+        (6, 3, 4, "2025-04-04 10:00:00"),  # product that never had a price
     ],
 }
 
 SQL3_REFERENCE = """\
-SELECT p.id AS product_id,
-       p.name AS product_name,
-       COALESCE(SUM(s.quantity), 0) AS total_quantity
-FROM products AS p
-LEFT JOIN (
-    SELECT oi.product_id, oi.quantity
-    FROM order_items AS oi
-    JOIN orders AS o ON o.id = oi.order_id
-    WHERE o.status = 'paid'
-      AND o.created_at >= '2025-01-01'
-      AND o.created_at < '2026-01-01'
-) AS s ON s.product_id = p.id
-GROUP BY p.id, p.name
-ORDER BY total_quantity DESC, p.id;
+SELECT o.id AS order_id,
+       o.product_id,
+       o.quantity,
+       p.price_cents AS unit_price_cents,
+       o.quantity * p.price_cents AS line_total_cents
+FROM orders AS o
+LEFT JOIN price_history AS p
+       ON p.id = (
+           SELECT ph.id
+           FROM price_history AS ph
+           WHERE ph.product_id = o.product_id
+             AND ph.valid_from <= o.ordered_at
+           ORDER BY ph.valid_from DESC
+           LIMIT 1
+       )
+ORDER BY o.id;
 """
 
 SQL3_TRAPS = {
-    "filters in WHERE drop unsold products": """\
-SELECT p.id, p.name, COALESCE(SUM(oi.quantity), 0) AS total_quantity
-FROM products AS p
-LEFT JOIN order_items AS oi ON oi.product_id = p.id
-LEFT JOIN orders AS o ON o.id = oi.order_id
-WHERE o.status = 'paid' AND o.created_at >= '2025-01-01' AND o.created_at < '2026-01-01'
-GROUP BY p.id, p.name
-ORDER BY total_quantity DESC, p.id;
-""",
-    "filters in the second ON still count unqualified items": """\
-SELECT p.id, p.name, COALESCE(SUM(oi.quantity), 0) AS total_quantity
-FROM products AS p
-LEFT JOIN order_items AS oi ON oi.product_id = p.id
-LEFT JOIN orders AS o
-       ON o.id = oi.order_id AND o.status = 'paid'
-      AND o.created_at >= '2025-01-01' AND o.created_at < '2026-01-01'
-GROUP BY p.id, p.name
-ORDER BY total_quantity DESC, p.id;
-""",
-    "BETWEEN misses Dec 31 after midnight": SQL3_REFERENCE.replace(
-        "o.created_at >= '2025-01-01'\n      AND o.created_at < '2026-01-01'",
-        "o.created_at BETWEEN '2025-01-01' AND '2025-12-31'",
+    "a price starting exactly at ordered_at is skipped": SQL3_REFERENCE.replace(
+        "ph.valid_from <= o.ordered_at", "ph.valid_from < o.ordered_at"
     ),
-    "COUNT instead of SUM": SQL3_REFERENCE.replace(
-        "COALESCE(SUM(s.quantity), 0)", "COUNT(s.quantity)"
+    "highest price so far instead of the latest": """\
+SELECT o.id, o.product_id, o.quantity, MAX(ph.price_cents),
+       o.quantity * MAX(ph.price_cents)
+FROM orders AS o
+LEFT JOIN price_history AS ph
+       ON ph.product_id = o.product_id AND ph.valid_from <= o.ordered_at
+GROUP BY o.id, o.product_id, o.quantity
+ORDER BY o.id;
+""",
+    "inner join drops orders without a price": SQL3_REFERENCE.replace(
+        "LEFT JOIN price_history AS p", "JOIN price_history AS p"
     ),
-    "NULL instead of 0": SQL3_REFERENCE.replace(
-        "COALESCE(SUM(s.quantity), 0)", "SUM(s.quantity)"
+    "current price instead of the price at order time": SQL3_REFERENCE.replace(
+        "\n             AND ph.valid_from <= o.ordered_at", ""
     ),
 }
 
 
 def _sql3_expected() -> list[tuple[Any, ...]]:
-    qualifying = {
-        oid
-        for oid, created_at, status in SQL3_ROWS["orders"]
-        if status == "paid" and created_at.startswith("2025-")
-    }
-    totals = {pid: 0 for pid, _ in SQL3_ROWS["products"]}
-    for _, oid, pid, quantity in SQL3_ROWS["order_items"]:
-        if oid in qualifying:
-            totals[pid] += quantity
-    names = dict(SQL3_ROWS["products"])
-    rows = [(pid, names[pid], total) for pid, total in totals.items()]
-    return sorted(rows, key=lambda r: (-r[2], r[0]))
+    rows = []
+    for oid, pid, quantity, ordered_at in SQL3_ROWS["orders"]:
+        candidates = [
+            (valid_from, cents)
+            for _, product, cents, valid_from in SQL3_ROWS["price_history"]
+            if product == pid and valid_from <= ordered_at
+        ]
+        price = max(candidates)[1] if candidates else None
+        rows.append((oid, pid, quantity, price, None if price is None else quantity * price))
+    return rows
 
 
-def sql_product_sales() -> SeedPrompt:
+def sql_price_at_order_time() -> SeedPrompt:
     return SeedPrompt(
         PromptItem(
             id="sql_03",
             domain="sql",
             prompt_text=(
                 "Schema (PostgreSQL):\n\n" + sql_block(SQL3_SCHEMA) + "\n\n"
-                "Write one query listing every product with the total quantity sold in "
-                "calendar year 2025, counting only orders whose status is `'paid'`. Columns: "
-                "`product_id`, `product_name`, `total_quantity`.\n\n"
-                "- Products with no qualifying sales must appear with `total_quantity` 0, not "
-                "NULL.\n"
-                "- `created_at` includes the time of day.\n"
-                "- Order by `total_quantity` descending, then `product_id`."
+                "Write one query that returns every order with the unit price that was in "
+                "effect when it was placed: the `price_history` row for the same product "
+                "with the latest `valid_from` at or before `ordered_at`. Columns: "
+                "`order_id`, `product_id`, `quantity`, `unit_price_cents`, "
+                "`line_total_cents` (`quantity × unit_price_cents`).\n\n"
+                "- Orders placed before their product had any price must still appear, with "
+                "NULL price and total.\n"
+                "- Return exactly one row per order, ordered by `order_id`."
             ),
             reference_solution=(
-                "Filter the order lines to paid 2025 orders first, then left-join that result "
-                "to `products` so products without qualifying sales survive, and turn their "
-                "NULL sum into 0 with `COALESCE`. Use a half-open range "
-                "(`>= '2025-01-01' AND < '2026-01-01'`): `BETWEEN '2025-01-01' AND "
-                "'2025-12-31'` stops at midnight at the start of Dec 31 and misses that day's "
-                "orders. Two common mistakes: putting the filters in the outer `WHERE` (drops "
-                "unsold products), or left-joining `orders` with the filters in its `ON` clause "
-                "(still sums the quantities of unqualified order lines).\n\n"
-                + sql_block(SQL3_REFERENCE)
+                "This is an as-of lookup. For each order, pick the single price row with "
+                "the greatest `valid_from` that is `<= ordered_at`. A new price applies "
+                "from its `valid_from` instant, so the comparison is `<=`. Taking "
+                "`MAX(price_cents)` over the earlier rows is wrong after a price cut, and "
+                "ignoring `ordered_at` returns today's price. An outer join keeps orders "
+                "that have no applicable price. (`LEFT JOIN LATERAL (... LIMIT 1) ON true` "
+                "is an equivalent PostgreSQL form.)\n\n" + sql_block(SQL3_REFERENCE)
             ),
             rubric=rubric(
                 (
-                    "Products with no qualifying 2025 paid sales appear with total_quantity 0 "
-                    "(an outer join from products plus COALESCE or equivalent).",
+                    "For each order, picks the price row with the latest valid_from at or "
+                    "before ordered_at (not the maximum price, and not the latest price "
+                    "overall).",
                     True,
                 ),
                 (
-                    "Sums only quantities from orders that are 'paid' and created in 2025; "
-                    "order lines from other orders are not added to any product's total.",
-                    True,
-                ),
-                (
-                    "The 2025 range includes orders on 2025-12-31 after midnight (e.g. "
-                    "created_at < '2026-01-01'); BETWEEN '2025-01-01' AND '2025-12-31' fails "
-                    "this.",
+                    "A price whose valid_from equals ordered_at applies to that order (uses "
+                    "<=, not <).",
                     False,
                 ),
-                ("Sums quantity rather than counting rows.", False),
-                ("Orders the result by total_quantity descending, then product_id.", False),
+                (
+                    "Orders placed before their product's first price still appear, with "
+                    "unit_price_cents and line_total_cents NULL.",
+                    True,
+                ),
+                (
+                    "Each order appears exactly once (the join to price_history does not "
+                    "multiply orders).",
+                    False,
+                ),
+                (
+                    "Computes line_total_cents as quantity × unit_price_cents, and orders "
+                    "the result by order_id.",
+                    False,
+                ),
             ),
         ),
         lambda: verify_sql(SQL3_SCHEMA, SQL3_ROWS, SQL3_REFERENCE, _sql3_expected(), SQL3_TRAPS),
@@ -1123,16 +1549,16 @@ def sql_product_sales() -> SeedPrompt:
 
 def build_seed_prompts() -> list[SeedPrompt]:
     return [
-        py_merge_intervals(),
-        py_normalize(),
-        py_split_bill(),
-        py_lower_bound(),
-        math_bayes(),
-        math_projectile(),
-        math_pump(),
-        sql_top_earners(),
-        sql_second_order(),
-        sql_product_sales(),
+        py_lru_cache(),
+        py_add_months(),
+        py_retry(),
+        py_async_cache(),
+        math_pattern_race(),
+        math_tank(),
+        math_passwords(),
+        sql_sessions(),
+        sql_balances(),
+        sql_price_at_order_time(),
     ]
 
 
@@ -1172,14 +1598,15 @@ def main(
 
     responses_path = out.parent / "responses.jsonl"
     if responses_path.exists():
-        ids = {s.item.id for s in seeds}
-        stale = {r.prompt_id for r in read_jsonl(responses_path, ModelResponse)} - ids
+        current = {s.item.id: s.item for s in seeds}
+        typer.echo(
+            f"note: {responses_path} holds answers to the previous bank; regenerate them "
+            "(python scripts/generate_responses.py --force) if any prompt text changed.",
+            err=True,
+        )
+        stale = {r.prompt_id for r in read_jsonl(responses_path, ModelResponse)} - set(current)
         if stale:
-            typer.echo(
-                f"warning: {responses_path} has responses for prompts no longer in the bank: "
-                f"{sorted(stale)}",
-                err=True,
-            )
+            typer.echo(f"warning: responses for removed prompts: {sorted(stale)}", err=True)
 
 
 if __name__ == "__main__":

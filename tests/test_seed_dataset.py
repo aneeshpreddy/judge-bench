@@ -47,13 +47,19 @@ def test_committed_bank_matches_the_script() -> None:
 
 
 def test_python_verifier_catches_a_wrong_reference(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(seed, "MERGE_FIXED", seed.MERGE_BUGGY)
+    monkeypatch.setattr(seed, "LRU_FIXED", seed.LRU_BUGGY)
     with pytest.raises(AssertionError):
-        seed.verify_merge()
+        seed.verify_lru()
+
+
+def test_async_verifier_requires_cancellation_safety(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(seed, "ASYNC_FIXED", seed.ASYNC_NO_SHIELD)
+    with pytest.raises(AssertionError):
+        seed.verify_async_cache()
 
 
 def test_sql_verifier_catches_a_wrong_reference() -> None:
-    wrong = seed.SQL3_TRAPS["BETWEEN misses Dec 31 after midnight"]
+    wrong = seed.SQL3_TRAPS["a price starting exactly at ordered_at is skipped"]
     with pytest.raises(AssertionError, match="reference query returned"):
         seed.verify_sql(seed.SQL3_SCHEMA, seed.SQL3_ROWS, wrong, seed._sql3_expected(), {})
 

@@ -23,6 +23,11 @@ models:
   claude-haiku-5-5:
     input_usd_per_mtok: 0.10
     output_usd_per_mtok: 0.50
+  # Previous generation, no thinking by default: used as a respondent because it makes
+  # natural mistakes on the hard bank that current models don't.
+  claude-haiku-4-5:
+    input_usd_per_mtok: 1.00
+    output_usd_per_mtok: 5.00
 
   # OpenAI
   gpt-6.2-astra:
