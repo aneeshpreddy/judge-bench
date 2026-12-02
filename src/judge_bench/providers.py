@@ -1,17 +1,28 @@
-"""Async LLM provider wrappers with retry, caching, concurrency limits and cost tracking.
+"""Async LLM provider wrappers with structured output, retry, caching and cost tracking.
 
-One entry point, `LLMClient.complete`, serves every provider. The provider is chosen
-from the model name (`claude-*`, `gpt-*`/`o*`, `gemini-*`). Each call:
+One entry point serves every provider; the provider is chosen from the model name
+(`claude-*`, `gpt-*`/`o*`, `gemini-*`).
 
-1. returns a cached completion if the identical request was made before;
+`LLMClient.complete` makes one call:
+1. returns a cached completion if the identical request was made before (the cache key
+   hashes everything that affects the output: model, prompt, system prompt, output
+   schema, tag such as the judge type, and max output tokens);
 2. otherwise waits for a slot under the concurrency limit, calls the provider, and
    retries rate limits, overloads, 5xx errors and connection failures with
    exponential backoff and full jitter (honouring `retry-after` when given);
-3. prices the API-reported token counts with config/pricing.yaml (CONTRACT.md [A7])
-   and writes the result to the cache.
+3. prices the API-reported token counts with config/pricing.yaml (CONTRACT.md [A7]),
+   adds them to the per-run usage totals, and writes the result to the cache.
 
-Refusals, truncated output and empty replies raise `ProviderError` and are never
-retried or silently replaced: a benchmark must know exactly which model wrote what.
+`LLMClient.complete_structured` asks for JSON matching a Pydantic model, using each
+provider's native structured output (Anthropic `output_config.format`, OpenAI
+`text.format` with `strict`, Gemini `response_json_schema`). The reply is validated
+against the Pydantic model in strict mode; a reply that fails validation is retried
+with a fresh sample, and after the last attempt the failure is returned, never
+papered over (CONTRACT.md §2.2).
+
+Refusals, truncated output and empty replies raise `ProviderError`; they are never
+retried or silently replaced, because a benchmark must know exactly which model wrote
+what.
 """
 
 import asyncio
@@ -22,15 +33,18 @@ import os
 import random
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Generic, Literal, Protocol, TypeVar
+
+from pydantic import BaseModel, ValidationError
 
 from judge_bench.schemas import NonNegFloat, NonNegInt, PricingTable, StrictModel
 
 logger = logging.getLogger(__name__)
 
 Provider = Literal["anthropic", "openai", "google"]
+M = TypeVar("M", bound=BaseModel)
 
 CACHE_FORMAT_VERSION = "1"
 DEFAULT_MAX_OUTPUT_TOKENS = 16_000
@@ -60,19 +74,140 @@ def missing_api_keys(models: Iterable[str]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Output schemas
+# ---------------------------------------------------------------------------
+
+# Keywords some providers reject (Anthropic supports no numeric or length constraints).
+# They are removed from the schema sent to the API and restated in the description;
+# Pydantic still enforces them when the reply is validated.
+_CONSTRAINT_KEYWORDS = (
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "format",
+)
+_DROPPED_KEYWORDS = ("title", "default")
+
+
+def _describe_constraints(found: dict[str, Any]) -> str:
+    parts: list[str] = []
+    if "minimum" in found and "maximum" in found:
+        parts.append(f"Must be between {found['minimum']} and {found['maximum']} inclusive.")
+    elif "minimum" in found:
+        parts.append(f"Must be at least {found['minimum']}.")
+    elif "maximum" in found:
+        parts.append(f"Must be at most {found['maximum']}.")
+    if "minItems" in found:
+        parts.append(f"Must contain at least {found['minItems']} item(s).")
+    if "maxItems" in found:
+        parts.append(f"Must contain at most {found['maxItems']} item(s).")
+    handled = {"minimum", "maximum", "minItems", "maxItems"}
+    parts += [f"Constraint {k}: {v}." for k, v in found.items() if k not in handled]
+    return " ".join(parts)
+
+
+def structured_schema(model: type[BaseModel]) -> dict[str, Any]:
+    """A provider-neutral JSON schema for `model`: references inlined, titles dropped,
+    and constraints providers reject moved into the descriptions."""
+    raw = model.model_json_schema()
+    definitions: dict[str, Any] = raw.pop("$defs", {})
+
+    def clean(node: dict[str, Any]) -> dict[str, Any]:
+        if "$ref" in node:
+            name = node["$ref"].rsplit("/", 1)[-1]
+            extra = {k: v for k, v in node.items() if k != "$ref"}
+            return clean({**definitions[name], **extra})
+        out: dict[str, Any] = {}
+        constraints: dict[str, Any] = {}
+        for key, value in node.items():
+            if key in _DROPPED_KEYWORDS:
+                continue
+            if key in _CONSTRAINT_KEYWORDS:
+                constraints[key] = value
+            elif key == "properties":
+                out[key] = {name: clean(sub) for name, sub in value.items()}
+            elif key == "items":
+                out[key] = clean(value)
+            elif key in ("anyOf", "allOf"):
+                out[key] = [clean(sub) for sub in value]
+            else:
+                out[key] = value
+        if constraints:
+            note = _describe_constraints(constraints)
+            out["description"] = f"{out['description']} {note}" if "description" in out else note
+        return out
+
+    return clean(raw)
+
+
+def with_property_ordering(schema: dict[str, Any]) -> dict[str, Any]:
+    """Add Gemini's `propertyOrdering` so fields are generated in schema order
+    (reasoning before verdict)."""
+    out = dict(schema)
+    if "properties" in out:
+        out["properties"] = {k: with_property_ordering(v) for k, v in out["properties"].items()}
+        out["propertyOrdering"] = list(out["properties"])
+    if "items" in out:
+        out["items"] = with_property_ordering(out["items"])
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Requests and results
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class CompletionRequest:
-    """One text-generation call. Sampling parameters are deliberately absent: current
-    Claude models reject them, and caching gives reproducibility instead."""
+    """One generation call. Sampling parameters are deliberately absent: current Claude
+    models reject them, and caching gives reproducibility instead.
+
+    `output_schema` (a JSON string, see `structured_schema`) requests structured JSON;
+    `tag` (e.g. the judge type) is free-form and part of the cache key.
+    """
 
     model: str
     prompt: str
     system: str | None = None
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    output_schema: str | None = None
+    output_name: str | None = None
+    tag: str | None = None
+
+    @classmethod
+    def structured(
+        cls,
+        model: str,
+        prompt: str,
+        output_type: type[BaseModel],
+        *,
+        system: str | None = None,
+        tag: str | None = None,
+        max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+    ) -> "CompletionRequest":
+        return cls(
+            model=model,
+            prompt=prompt,
+            system=system,
+            max_output_tokens=max_output_tokens,
+            output_schema=json.dumps(structured_schema(output_type)),
+            output_name=output_type.__name__,
+            tag=tag,
+        )
+
+    def schema(self) -> dict[str, Any] | None:
+        parsed: dict[str, Any] | None = (
+            json.loads(self.output_schema) if self.output_schema is not None else None
+        )
+        return parsed
 
     def cache_key(self) -> str:
         payload = json.dumps(
@@ -100,6 +235,50 @@ class Completion(StrictModel):
     latency_ms: NonNegFloat
     cost_usd: NonNegFloat
     cached: bool = False
+
+
+@dataclass(frozen=True)
+class StructuredCompletion(Generic[M]):
+    """Result of `complete_structured`: the parsed output, or why there is none.
+
+    `attempts` holds every completion made (one per try), so callers can account for
+    the full cost and latency of getting a usable answer.
+    """
+
+    parsed: M | None
+    error: str | None
+    attempts: tuple[Completion, ...] = ()
+
+    @property
+    def raw_text(self) -> str:
+        return self.attempts[-1].text if self.attempts else ""
+
+    @property
+    def input_tokens(self) -> int:
+        return sum(c.input_tokens for c in self.attempts)
+
+    @property
+    def output_tokens(self) -> int:
+        return sum(c.output_tokens for c in self.attempts)
+
+    @property
+    def cost_usd(self) -> float:
+        return sum(c.cost_usd for c in self.attempts)
+
+    @property
+    def latency_ms(self) -> float:
+        return sum(c.latency_ms for c in self.attempts)
+
+
+@dataclass
+class ModelUsage:
+    """What one model consumed during this run (cache hits cost nothing)."""
+
+    api_calls: int = 0
+    cache_hits: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
 
 
 class ProviderError(RuntimeError):
@@ -139,11 +318,9 @@ class AnthropicBackend:
 
         self._anthropic = anthropic
         # Retries are handled by LLMClient so every provider behaves the same way.
-        self._client = anthropic.AsyncAnthropic(api_key=api_key, max_retries=0)
+        self._client: Any = anthropic.AsyncAnthropic(api_key=api_key, max_retries=0)
 
-    async def complete(self, request: CompletionRequest) -> RawCompletion:
-        from anthropic.types import TextBlock
-
+    def request_kwargs(self, request: CompletionRequest) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": request.model,
             "max_tokens": request.max_output_tokens,
@@ -151,7 +328,15 @@ class AnthropicBackend:
         }
         if request.system is not None:
             kwargs["system"] = request.system
-        message = await self._client.messages.create(**kwargs)
+        schema = request.schema()
+        if schema is not None:
+            kwargs["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+        return kwargs
+
+    async def complete(self, request: CompletionRequest) -> RawCompletion:
+        from anthropic.types import TextBlock
+
+        message = await self._client.messages.create(**self.request_kwargs(request))
         if message.stop_reason == "refusal":
             category = message.stop_details.category if message.stop_details else None
             raise ProviderError(f"{request.model} refused the request (category: {category})")
@@ -175,9 +360,9 @@ class OpenAIBackend:
         import openai
 
         self._openai = openai
-        self._client = openai.AsyncOpenAI(api_key=api_key, max_retries=0)
+        self._client: Any = openai.AsyncOpenAI(api_key=api_key, max_retries=0)
 
-    async def complete(self, request: CompletionRequest) -> RawCompletion:
+    def request_kwargs(self, request: CompletionRequest) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": request.model,
             "input": request.prompt,
@@ -185,11 +370,24 @@ class OpenAIBackend:
         }
         if request.system is not None:
             kwargs["instructions"] = request.system
-        response = await self._client.responses.create(**kwargs)
+        schema = request.schema()
+        if schema is not None:
+            kwargs["text"] = {
+                "format": {
+                    "type": "json_schema",
+                    "name": request.output_name or "output",
+                    "schema": schema,
+                    "strict": True,
+                }
+            }
+        return kwargs
+
+    async def complete(self, request: CompletionRequest) -> RawCompletion:
+        response = await self._client.responses.create(**self.request_kwargs(request))
         if response.status == "incomplete":
             reason = response.incomplete_details.reason if response.incomplete_details else None
             raise ProviderError(f"{request.model} returned an incomplete response ({reason})")
-        text = response.output_text.strip()
+        text = (response.output_text or "").strip()
         if not text:
             raise ProviderError(f"{request.model} returned no text")
         usage = response.usage
@@ -212,16 +410,26 @@ class GeminiBackend:
 
         self._errors = errors
         self._types = types
-        self._client = genai.Client(api_key=api_key)
+        self._client: Any = genai.Client(api_key=api_key)
+
+    def config(self, request: CompletionRequest) -> Any:
+        schema = request.schema()
+        extra: dict[str, Any] = {}
+        if schema is not None:
+            extra = {
+                "response_mime_type": "application/json",
+                "response_json_schema": with_property_ordering(schema),
+            }
+        return self._types.GenerateContentConfig(
+            system_instruction=request.system,
+            max_output_tokens=request.max_output_tokens,
+            **extra,
+        )
 
     async def complete(self, request: CompletionRequest) -> RawCompletion:
         types = self._types
-        config = types.GenerateContentConfig(
-            system_instruction=request.system,
-            max_output_tokens=request.max_output_tokens,
-        )
         response = await self._client.aio.models.generate_content(
-            model=request.model, contents=request.prompt, config=config
+            model=request.model, contents=request.prompt, config=self.config(request)
         )
         candidate = response.candidates[0] if response.candidates else None
         if candidate is not None and candidate.finish_reason == types.FinishReason.MAX_TOKENS:
@@ -261,6 +469,14 @@ def _default_backend(provider: Provider) -> Backend:
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class _Usage:
+    by_model: dict[str, ModelUsage] = field(default_factory=dict)
+
+    def get(self, model: str) -> ModelUsage:
+        return self.by_model.setdefault(model, ModelUsage())
+
+
 class LLMClient:
     """Provider-agnostic completion client. Safe to share across asyncio tasks."""
 
@@ -286,13 +502,26 @@ class LLMClient:
         self._max_delay_s = max_delay_s
         self._backends: dict[Provider, Backend] = dict(backends or {})
         self._sleep = sleep
+        self._usage = _Usage()
 
     def _backend(self, provider: Provider) -> Backend:
         if provider not in self._backends:
             self._backends[provider] = _default_backend(provider)
         return self._backends[provider]
 
-    # -- cache ---------------------------------------------------------------
+    # -- usage -----------------------------------------------------------------
+
+    @property
+    def usage(self) -> dict[str, ModelUsage]:
+        """Per-model usage for this client's lifetime (one run)."""
+        return dict(self._usage.by_model)
+
+    @property
+    def total_cost_usd(self) -> float:
+        """Money actually spent by this client (cache hits are free)."""
+        return sum(u.cost_usd for u in self._usage.by_model.values())
+
+    # -- cache -----------------------------------------------------------------
 
     def _cache_path(self, request: CompletionRequest) -> Path | None:
         if self._cache_dir is None:
@@ -320,7 +549,7 @@ class LLMClient:
         tmp.write_text(completion.model_dump_json(), encoding="utf-8")
         tmp.replace(path)
 
-    # -- calls ---------------------------------------------------------------
+    # -- calls -----------------------------------------------------------------
 
     def _backoff_s(self, attempt: int, exc: Exception) -> float:
         delay = random.uniform(0.0, min(self._max_delay_s, self._base_delay_s * 2**attempt))
@@ -337,6 +566,7 @@ class LLMClient:
         """
         cached = None if refresh else self._cache_get(request)
         if cached is not None:
+            self._usage.get(request.model).cache_hits += 1
             return cached
         self._pricing.require([request.model])  # fail before spending money [A7]
         backend = self._backend(provider_for(request.model))
@@ -374,5 +604,48 @@ class LLMClient:
             latency_ms=latency_ms,
             cost_usd=self._pricing.cost_usd(request.model, raw.input_tokens, raw.output_tokens),
         )
+        usage = self._usage.get(request.model)
+        usage.api_calls += 1
+        usage.input_tokens += completion.input_tokens
+        usage.output_tokens += completion.output_tokens
+        usage.cost_usd += completion.cost_usd
         self._cache_put(request, completion)
         return completion
+
+    async def complete_structured(
+        self,
+        request: CompletionRequest,
+        output_type: type[M],
+        *,
+        attempts: int = 2,
+        validate: Callable[[M], None] | None = None,
+    ) -> StructuredCompletion[M]:
+        """Request JSON matching `output_type` and validate it (strict mode).
+
+        A reply that fails validation, or the optional `validate` hook (which raises
+        ValueError), is retried with a fresh sample up to `attempts` times in total.
+        Refusals and truncation are not retried. Failures are returned, not raised.
+        """
+        if request.output_schema is None:
+            raise ValueError("complete_structured needs a request built with an output schema")
+        made: list[Completion] = []
+        error = "no attempt made"
+        for attempt in range(attempts):
+            try:
+                completion = await self.complete(request, refresh=attempt > 0)
+            except ProviderError as exc:
+                return StructuredCompletion(None, f"provider error: {exc}", tuple(made))
+            made.append(completion)
+            try:
+                parsed = output_type.model_validate_json(completion.text)
+                if validate is not None:
+                    validate(parsed)
+            except ValidationError as exc:
+                error = f"reply does not match {output_type.__name__}: {exc.errors()[0]['msg']}"
+                error += f" at {'.'.join(str(p) for p in exc.errors()[0]['loc']) or 'root'}"
+            except ValueError as exc:
+                error = f"reply failed validation: {exc}"
+            else:
+                return StructuredCompletion(parsed, None, tuple(made))
+            logger.warning("%s: %s (attempt %d/%d)", request.model, error, attempt + 1, attempts)
+        return StructuredCompletion(None, error, tuple(made))

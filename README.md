@@ -8,8 +8,9 @@ answer order (position bias), answer length (verbosity bias), and confidently wr
 answers (rubber-stamping). It compares three judging modes: a holistic 1–5 score, a
 decomposed pass/fail rubric, and pairwise A/B comparison.
 
-> **Status: work in progress.** Phases 1–2 are done: schemas, provider layer, test
-> bank, response generation and human grading. Judges, metrics and the CLI come next.
+> **Status: work in progress.** Phases 1–3 are done: schemas, provider layer, test
+> bank, response generation, human grading and the three judges. Metrics and the CLI
+> come next.
 
 ## Install
 
@@ -59,10 +60,11 @@ grading tool prints the command that regenerates it.
 | `scripts/` | `seed_dataset.py`, `generate_responses.py`, `precheck_responses.py`, `human_grade.py` |
 | `src/judge_bench/schemas.py` | Pydantic v2 models and the shared rubric scoring function |
 | `src/judge_bench/dataio.py` | JSONL and YAML loading with cross-file checks |
-| `src/judge_bench/providers.py` | Async Claude, OpenAI and Gemini client with retry, cache and cost tracking |
+| `src/judge_bench/providers.py` | Async Claude, OpenAI and Gemini client: structured JSON output, retry, cache, per-run cost tracking |
+| `src/judge_bench/judges.py` | Holistic, decomposed-rubric and pairwise (swap-augmented) judges |
 | `src/judge_bench/generation.py` | Planning and generating normal and adversarial responses |
 | `src/judge_bench/grading.py` | The blind grading session behind `scripts/human_grade.py` |
-| `src/judge_bench/{judges,metrics,cli}.py` | Stubs for later phases |
+| `src/judge_bench/{metrics,cli}.py` | Stubs for later phases |
 | `reports/` | Generated markdown tables and charts |
 | `tests/` | pytest suite; `tests/fixtures/` holds a small hand-checked data set |
 
