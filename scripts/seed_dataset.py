@@ -836,15 +836,23 @@ CREATE TABLE orders (
 );
 """
 
+# Verification-only DDL: in SQLite `INTEGER PRIMARY KEY` makes `id` the rowid, so table
+# scans return rows in id order and an arbitrary tie-break would happen to look right.
+# `INT PRIMARY KEY` keeps insertion order instead; same-day orders are inserted in
+# reverse id order below, so only an explicit `id` tie-breaker gives the right answer.
+SQL2_FIXTURE_SCHEMA = SQL2_SCHEMA.replace(
+    "    id          INTEGER PRIMARY KEY,", "    id          INT PRIMARY KEY,"
+)
+
 SQL2_ROWS: dict[str, list[tuple[Any, ...]]] = {
     "customers": [(1, "Ana"), (2, "Bo"), (3, "Cy"), (4, "Di")],
     "orders": [
-        (10, 1, "2025-03-01", 50),
-        (11, 1, "2025-01-15", 20),
         (12, 1, "2025-03-01", 30),
+        (11, 1, "2025-01-15", 20),
+        (10, 1, "2025-03-01", 50),
         (13, 2, "2025-02-02", 40),
-        (14, 4, "2025-05-05", 10),
         (15, 4, "2025-05-05", 12),
+        (14, 4, "2025-05-05", 10),
     ],
 }
 
@@ -880,7 +888,15 @@ ORDER BY c.id;
         "ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date, id)",
         "RANK() OVER (PARTITION BY customer_id ORDER BY order_date)",
     ),
-    "no tie-breaker on id": SQL2_REFERENCE.replace("ORDER BY order_date, id", "ORDER BY id"),
+    "ordering by id alone ignores the date": SQL2_REFERENCE.replace(
+        "ORDER BY order_date, id", "ORDER BY id"
+    ),
+    "no tie-breaker for same-day orders": SQL2_REFERENCE.replace(
+        "ORDER BY order_date, id", "ORDER BY order_date"
+    ),
+    "tie-breaker on a column that is constant per customer": SQL2_REFERENCE.replace(
+        "ORDER BY order_date, id", "ORDER BY order_date, customer_id"
+    ),
 }
 
 
@@ -937,7 +953,9 @@ def sql_second_order() -> SeedPrompt:
                 ("Orders the result by customer_id.", False),
             ),
         ),
-        lambda: verify_sql(SQL2_SCHEMA, SQL2_ROWS, SQL2_REFERENCE, _sql2_expected(), SQL2_TRAPS),
+        lambda: verify_sql(
+            SQL2_FIXTURE_SCHEMA, SQL2_ROWS, SQL2_REFERENCE, _sql2_expected(), SQL2_TRAPS
+        ),
     )
 
 
