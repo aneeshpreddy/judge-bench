@@ -8,9 +8,9 @@ answer order (position bias), answer length (verbosity bias), and confidently wr
 answers (rubber-stamping). It compares three judging modes: a holistic 1–5 score, a
 decomposed pass/fail rubric, and pairwise A/B comparison.
 
-> **Status: work in progress.** Phases 1–3 are done: schemas, provider layer, test
-> bank, response generation, human grading and the three judges. Metrics and the CLI
-> come next.
+> **Status: work in progress.** Phases 1–4 are done: schemas, provider layer, test
+> bank, response generation, human grading, the three judges and the metrics. The CLI
+> and generated reports come next.
 
 ## Install
 
@@ -64,7 +64,8 @@ grading tool prints the command that regenerates it.
 | `src/judge_bench/judges.py` | Holistic, decomposed-rubric and pairwise (swap-augmented) judges |
 | `src/judge_bench/generation.py` | Planning and generating normal and adversarial responses |
 | `src/judge_bench/grading.py` | The blind grading session behind `scripts/human_grade.py` |
-| `src/judge_bench/{metrics,cli}.py` | Stubs for later phases |
+| `src/judge_bench/metrics.py` | Kappa, Spearman, criterion F1, pairwise agreement, flip rate, rubber-stamping, cost, self-preference (CONTRACT.md §3.2) |
+| `src/judge_bench/cli.py` | Stub for the next phase |
 | `reports/` | Generated markdown tables and charts |
 | `tests/` | pytest suite; `tests/fixtures/` holds a small hand-checked data set |
 
