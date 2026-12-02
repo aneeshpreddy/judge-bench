@@ -529,6 +529,11 @@ class LLMClient:
         key = request.cache_key()
         return self._cache_dir / key[:2] / f"{key}.json"
 
+    def is_cached(self, request: CompletionRequest) -> bool:
+        """Whether `complete(request)` would be served from the cache (free)."""
+        path = self._cache_path(request)
+        return path is not None and path.exists()
+
     def _cache_get(self, request: CompletionRequest) -> Completion | None:
         path = self._cache_path(request)
         if path is None or not path.exists():

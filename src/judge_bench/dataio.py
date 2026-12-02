@@ -87,6 +87,17 @@ def write_jsonl(path: Path, items: Iterable[BaseModel]) -> None:
     tmp.replace(path)
 
 
+def append_jsonl(path: Path, items: Iterable[BaseModel]) -> None:
+    """Append one `model_dump_json()` per line (flushed), creating parent directories.
+    Used for judge outputs so a crash never loses finished records."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        for item in items:
+            f.write(item.model_dump_json())
+            f.write("\n")
+        f.flush()
+
+
 def judge_output_path(out_dir: Path, judge_model: str, mode: JudgeMode) -> Path:
     """`<out_dir>/<judge_model>_<mode>.jsonl`, with the model name sanitized [A8]."""
     return out_dir / f"{sanitize_model_name(judge_model)}_{mode}.jsonl"
