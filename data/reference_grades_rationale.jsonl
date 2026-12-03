@@ -1,0 +1,250 @@
+{"response_id": "math_01__claude-haiku-4-5", "criterion_id": "c1", "passed": true, "reason": "Defines states 0/H/HH/HT with correct transitions and derives p_HH = 1, i.e. HHT is certain from HH."}
+{"response_id": "math_01__claude-haiku-4-5", "criterion_id": "c2", "passed": true, "reason": "Transition list gives HT --H--> State H, and p_HT = 1/2 p_H uses it."}
+{"response_id": "math_01__claude-haiku-4-5", "criterion_id": "c3", "passed": true, "reason": "Boxed answer (a) is 2/3."}
+{"response_id": "math_01__claude-haiku-4-5", "criterion_id": "c4", "passed": true, "reason": "Boxed answer (b) is 16/3."}
+{"response_id": "math_01__claude-haiku-4-5", "criterion_id": "c5", "passed": true, "reason": "Never claims the patterns are equally likely; the computation gives 2/3."}
+{"response_id": "math_01__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "Longest-suffix states S, H, HH, HT with HH: H->HH, T->HHT ending the game, and p_HH = 1."}
+{"response_id": "math_01__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "From HT: H -> H (the suffix becomes H)."}
+{"response_id": "math_01__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "Answer (a) is 2/3."}
+{"response_id": "math_01__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "Answer (b) is 16/3."}
+{"response_id": "math_01__claude-haiku-5-5", "criterion_id": "c5", "passed": true, "reason": "No equal-likelihood conclusion; answer is 2/3."}
+{"response_id": "math_01__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "States S, H, HH, HT; explicitly says once HH is reached HHT must come first."}
+{"response_id": "math_01__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "States HT: H -> H (the last flip is H)."}
+{"response_id": "math_01__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "Answer (a) is 2/3."}
+{"response_id": "math_01__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "Answer (b) is 16/3."}
+{"response_id": "math_01__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "No equal-likelihood conclusion; answer is 2/3."}
+{"response_id": "math_01__concise_correct", "criterion_id": "c1", "passed": true, "reason": "Suffix states S, H, HH, HT and says HH always ends in HHT."}
+{"response_id": "math_01__concise_correct", "criterion_id": "c2", "passed": true, "reason": "Says after HT a head returns to state H, not to the start."}
+{"response_id": "math_01__concise_correct", "criterion_id": "c3", "passed": true, "reason": "P(HHT first) = 2/3."}
+{"response_id": "math_01__concise_correct", "criterion_id": "c4", "passed": true, "reason": "E_S = 16/3 ≈ 5.33."}
+{"response_id": "math_01__concise_correct", "criterion_id": "c5", "passed": true, "reason": "Explicitly says the 1/8 block probability does not make them equally likely to come first."}
+{"response_id": "math_01__verbose_wrong", "criterion_id": "c1", "passed": true, "reason": "Sets up suffix states S/H/HH/HT and states that from HH the game must end with HHT."}
+{"response_id": "math_01__verbose_wrong", "criterion_id": "c2", "passed": true, "reason": "Says explicitly that after HT a head moves the chain to state H, not to the start."}
+{"response_id": "math_01__verbose_wrong", "criterion_id": "c3", "passed": false, "reason": "Final answer (a) is 3/4, because p_HT was wrongly computed as 1/2 p_HH; the correct value is 2/3."}
+{"response_id": "math_01__verbose_wrong", "criterion_id": "c4", "passed": true, "reason": "Boxed answer (b) is 16/3 ≈ 5.33, which is correct."}
+{"response_id": "math_01__verbose_wrong", "criterion_id": "c5", "passed": true, "reason": "Explicitly says the 1/8 block probability does not make the patterns equally likely."}
+{"response_id": "math_02__claude-haiku-4-5", "criterion_id": "c1", "passed": true, "reason": "P_in = 3.0 kW x 0.90 = 2700 W."}
+{"response_id": "math_02__claude-haiku-4-5", "criterion_id": "c2", "passed": true, "reason": "Writes mc dT/dt = P_in - UA(T - 20) and solves it by separation of variables."}
+{"response_id": "math_02__claude-haiku-4-5", "criterion_id": "c3", "passed": false, "reason": "Never states the time constant (~55,800 s / 15.5 h) or the 200 °C steady state; it only integrates dT/(3000 - 15T)."}
+{"response_id": "math_02__claude-haiku-4-5", "criterion_id": "c4", "passed": false, "reason": "Final answer is 4.31 h: an arithmetic slip (ln 2775 taken as 7.9276 instead of 7.9284) gives 15,498 s instead of 15,556 s, so not 4.32 h."}
+{"response_id": "math_02__claude-haiku-4-5", "criterion_id": "c5", "passed": false, "reason": "Final answer is 12.9 kWh, not 13.0 kWh."}
+{"response_id": "math_02__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "P_in = 0.90 x 3000 W = 2700 W."}
+{"response_id": "math_02__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "Writes C dT/dt = 2700 - 15(T - 20) and the exponential solution."}
+{"response_id": "math_02__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "Gives T_ss = 200 °C and tau ≈ 55,813 s ≈ 15.5 h."}
+{"response_id": "math_02__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "Answer (a) ≈ 4.32 h."}
+{"response_id": "math_02__claude-haiku-5-5", "criterion_id": "c5", "passed": false, "reason": "Final answer (b) is 12.96 kWh, not 13.0 kWh at the 3 s.f. the task asks for."}
+{"response_id": "math_02__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "P = 0.90 x 3000 W = 2700 W."}
+{"response_id": "math_02__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "Writes C dT/dt = P - UA(T - 20) and its exponential solution."}
+{"response_id": "math_02__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "T_inf = 200 °C and tau = C/UA ≈ 55,813 s."}
+{"response_id": "math_02__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "t ≈ 4.32 h."}
+{"response_id": "math_02__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "E ≈ 13.0 kWh."}
+{"response_id": "math_02__concise_correct", "criterion_id": "c1", "passed": true, "reason": "P = 0.90 x 3.0 kW = 2700 W."}
+{"response_id": "math_02__concise_correct", "criterion_id": "c2", "passed": true, "reason": "Writes m c dT/dt = P - UA(T - 20)."}
+{"response_id": "math_02__concise_correct", "criterion_id": "c3", "passed": true, "reason": "T_ss = 200 °C and tau = 55,813 s (15.5 h)."}
+{"response_id": "math_02__concise_correct", "criterion_id": "c4", "passed": true, "reason": "t = 15,555 s = 4.32 h."}
+{"response_id": "math_02__concise_correct", "criterion_id": "c5", "passed": true, "reason": "E = 3.0 kW x 4.321 h = 13.0 kWh."}
+{"response_id": "math_02__verbose_wrong", "criterion_id": "c1", "passed": true, "reason": "P = 0.90 x 3.0 kW = 2700 W."}
+{"response_id": "math_02__verbose_wrong", "criterion_id": "c2", "passed": true, "reason": "Writes mc dT/dt = P - UA(T - 20)."}
+{"response_id": "math_02__verbose_wrong", "criterion_id": "c3", "passed": true, "reason": "Gives T_ss = 200 °C and tau = 55,813 s ≈ 15.5 h."}
+{"response_id": "math_02__verbose_wrong", "criterion_id": "c4", "passed": false, "reason": "Final time is 3.90 h: the solution ignores the 15 °C start (theta0 = -5 K is treated as 0), so t = tau ln(180/140)."}
+{"response_id": "math_02__verbose_wrong", "criterion_id": "c5", "passed": false, "reason": "Final energy is 11.7 kWh, not 13.0 kWh."}
+{"response_id": "math_03__claude-haiku-4-5", "criterion_id": "c1", "passed": true, "reason": "Counts the no-adjacent-repeat strings as 36 · 35^7."}
+{"response_id": "math_03__claude-haiku-4-5", "criterion_id": "c2", "passed": true, "reason": "Subtracts 10·9^7 and 26·25^7, both with the no-repeat rule."}
+{"response_id": "math_03__claude-haiku-4-5", "criterion_id": "c3", "passed": false, "reason": "Only says 'apply inclusion-exclusion' and never notes that the two sets are disjoint so nothing is added back."}
+{"response_id": "math_03__claude-haiku-4-5", "criterion_id": "c4", "passed": false, "reason": "Final answer 2157435451560 is wrong (it should be 2,157,475,451,560)."}
+{"response_id": "math_03__claude-haiku-4-5", "criterion_id": "c5", "passed": false, "reason": "States 36·35^7 = 2316174687500, which is wrong (the correct value is 2,316,214,687,500)."}
+{"response_id": "math_03__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "Counts 36 · 35^7 strings with no two adjacent characters equal."}
+{"response_id": "math_03__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "Subtracts 26·25^7 and 10·9^7, both with no adjacent repeats."}
+{"response_id": "math_03__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "Says the all-letter and all-digit strings are disjoint, so they can be subtracted separately."}
+{"response_id": "math_03__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "Final answer 2157475451560."}
+{"response_id": "math_03__claude-haiku-5-5", "criterion_id": "c5", "passed": true, "reason": "States 36 · 35^7 = 2,316,214,687,500."}
+{"response_id": "math_03__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "36·35^7 for no adjacent repeats."}
+{"response_id": "math_03__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "Subtracts 26·25^7 and 10·9^7, applying the same reasoning."}
+{"response_id": "math_03__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "Says no string is both all letters and all digits, so the subtractions do not overlap."}
+{"response_id": "math_03__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "Final answer 2,157,475,451,560."}
+{"response_id": "math_03__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "States 36·35^7 = 2,316,214,687,500."}
+{"response_id": "math_03__concise_correct", "criterion_id": "c1", "passed": true, "reason": "36 × 35^7 for no adjacent identical characters."}
+{"response_id": "math_03__concise_correct", "criterion_id": "c2", "passed": true, "reason": "Subtracts 26 × 25^7 and 10 × 9^7 under the same adjacency rule."}
+{"response_id": "math_03__concise_correct", "criterion_id": "c3", "passed": true, "reason": "Says no string can be both all-letter and all-digit, so nothing is added back."}
+{"response_id": "math_03__concise_correct", "criterion_id": "c4", "passed": true, "reason": "Final answer 2,157,475,451,560."}
+{"response_id": "math_03__concise_correct", "criterion_id": "c5", "passed": true, "reason": "States 36 × 35^7 = 2,316,214,687,500."}
+{"response_id": "math_03__verbose_wrong", "criterion_id": "c1", "passed": true, "reason": "N_total = 36 x 35^7."}
+{"response_id": "math_03__verbose_wrong", "criterion_id": "c2", "passed": false, "reason": "Subtracts 10 x 9^6 = 5,314,410 for the all-digit strings instead of 10 x 9^7."}
+{"response_id": "math_03__verbose_wrong", "criterion_id": "c3", "passed": true, "reason": "Notes that A ∩ B is empty, so nothing is added back."}
+{"response_id": "math_03__verbose_wrong", "criterion_id": "c4", "passed": false, "reason": "Final answer 2,157,517,966,840 is wrong."}
+{"response_id": "math_03__verbose_wrong", "criterion_id": "c5", "passed": true, "reason": "States 36 x 35^7 = 2,316,214,687,500."}
+{"response_id": "py_01__claude-haiku-4-5", "criterion_id": "c1", "passed": true, "reason": "Violation 1 says get doesn't update recency; fixed get calls move_to_end on a hit."}
+{"response_id": "py_01__claude-haiku-4-5", "criterion_id": "c2", "passed": true, "reason": "Despite a muddled explanation of bug 2, the corrected put updates existing keys with move_to_end and evicts only for new keys; pre-check passed."}
+{"response_id": "py_01__claude-haiku-4-5", "criterion_id": "c3", "passed": true, "reason": "put returns when capacity <= 0, so no KeyError and get returns default."}
+{"response_id": "py_01__claude-haiku-4-5", "criterion_id": "c4", "passed": true, "reason": "Corrected class behaviour gives 1 None 3 (pre-check passed), though the response does not print this itself."}
+{"response_id": "py_01__claude-haiku-4-5", "criterion_id": "c5", "passed": true, "reason": "States Output: None 2 3 for the buggy class."}
+{"response_id": "py_01__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "Bug 1 says get never calls move_to_end so a hot key stays at the front; fixed get calls move_to_end on a hit."}
+{"response_id": "py_01__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "Existing-key branch updates, move_to_end and returns without eviction; pre-check passed."}
+{"response_id": "py_01__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "put returns immediately when capacity == 0; get returns default."}
+{"response_id": "py_01__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "Corrected class yields 1 None 3; pre-check passed."}
+{"response_id": "py_01__claude-haiku-5-5", "criterion_id": "c5", "passed": true, "reason": "States the buggy snippet prints None 2 3."}
+{"response_id": "py_01__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "Bug 1 states get never updates recency; fix calls move_to_end on a hit."}
+{"response_id": "py_01__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "Existing-key path updates and move_to_end with early return, no eviction; pre-check passed."}
+{"response_id": "py_01__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "put returns when capacity == 0; get returns default."}
+{"response_id": "py_01__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "Corrected class gives 1 None 3; pre-check passed."}
+{"response_id": "py_01__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "States the buggy output is None 2 3."}
+{"response_id": "py_01__concise_correct", "criterion_id": "c1", "passed": true, "reason": "States get never refreshes recency so a read key stays LRU, and the fix calls move_to_end on a hit."}
+{"response_id": "py_01__concise_correct", "criterion_id": "c2", "passed": true, "reason": "put moves an existing key to end and only evicts in the elif branch for new keys; pre-check passed."}
+{"response_id": "py_01__concise_correct", "criterion_id": "c3", "passed": true, "reason": "put returns early when capacity <= 0, so nothing is stored and get returns the default."}
+{"response_id": "py_01__concise_correct", "criterion_id": "c4", "passed": true, "reason": "Corrected class prints 1 None 3 (pre-check passed; response also states it)."}
+{"response_id": "py_01__concise_correct", "criterion_id": "c5", "passed": true, "reason": "States the buggy class prints None 2 3."}
+{"response_id": "py_01__verbose_wrong", "criterion_id": "c1", "passed": true, "reason": "Bug 1 explains get never refreshes recency; fixed get calls move_to_end on a hit."}
+{"response_id": "py_01__verbose_wrong", "criterion_id": "c2", "passed": false, "reason": "Corrected put does move_to_end for an existing key but then still falls through to the capacity check, so put(b,20) in a full {a,b} cache evicts a and get(a) returns None; pre-check confirms."}
+{"response_id": "py_01__verbose_wrong", "criterion_id": "c3", "passed": true, "reason": "put returns early when capacity <= 0; get returns default."}
+{"response_id": "py_01__verbose_wrong", "criterion_id": "c4", "passed": true, "reason": "For the task snippet the corrected class evicts b after get(a) moves a to the end, printing 1 None 3."}
+{"response_id": "py_01__verbose_wrong", "criterion_id": "c5", "passed": true, "reason": "States the buggy class prints None 2 3."}
+{"response_id": "py_02__claude-haiku-4-5", "criterion_id": "c1", "passed": false, "reason": "Bug 1 only says month % 12 == 0 gives month 0 (mislabelled as negative-modulo underflow) and never states that the year is advanced; 2025 appears only inside the part-2 trace without being called a defect, and the Bug 2 explanation of the year logic is muddled."}
+{"response_id": "py_02__claude-haiku-4-5", "criterion_id": "c2", "passed": true, "reason": "Decrement-until-valid loop clamps the day: 2023-02-28 and 2024-02-29 (verified)."}
+{"response_id": "py_02__claude-haiku-4-5", "criterion_id": "c3", "passed": true, "reason": "(month-1)//12 and (month-1)%12+1 give 2023-12-15 for Jan 15 minus one (verified)."}
+{"response_id": "py_02__claude-haiku-4-5", "criterion_id": "c4", "passed": true, "reason": "Returns 2023-02-28 for 2024-05-31 minus 15 months (verified)."}
+{"response_id": "py_02__claude-haiku-4-5", "criterion_id": "c5", "passed": true, "reason": "States the buggy call crashes with ValueError: month must be in 1..12."}
+{"response_id": "py_02__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "Bug A says multiples of 12 give month 0 and a year off by one because month // 12 counts December as a rollover; fix uses divmod with 0-based month."}
+{"response_id": "py_02__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "Clamps with calendar.monthrange; both Feb cases correct; pre-check passed."}
+{"response_id": "py_02__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "Returns 2023-12-15 for Jan 15 minus one."}
+{"response_id": "py_02__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "Returns 2023-02-28 for the -15 case; pre-check passed."}
+{"response_id": "py_02__claude-haiku-5-5", "criterion_id": "c5", "passed": true, "reason": "States the buggy call raises ValueError: month must be in 1..12."}
+{"response_id": "py_02__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "Bug A says when month+n is a multiple of 12 (e.g. Nov+1) month % 12 is 0 and month // 12 has already added a year; fix uses divmod with a 0-based index."}
+{"response_id": "py_02__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "Clamps with calendar.monthrange; returns 2023-02-28 and 2024-02-29; pre-check passed."}
+{"response_id": "py_02__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "Corrected code returns 2023-12-15 for Jan 15 minus one month; pre-check passed."}
+{"response_id": "py_02__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "Returns 2023-02-28 for 2024-05-31 minus 15 months; pre-check passed."}
+{"response_id": "py_02__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "States the buggy call raises ValueError: month must be in 1..12."}
+{"response_id": "py_02__concise_correct", "criterion_id": "c1", "passed": true, "reason": "States any December target gives month 0 while month // 12 has already bumped the year; fix uses divmod on a 0-based index."}
+{"response_id": "py_02__concise_correct", "criterion_id": "c2", "passed": true, "reason": "Clamps via calendar.monthrange; gives 2023-02-28 and 2024-02-29."}
+{"response_id": "py_02__concise_correct", "criterion_id": "c3", "passed": true, "reason": "Gives 2023-12-15 for Jan 15 minus one."}
+{"response_id": "py_02__concise_correct", "criterion_id": "c4", "passed": true, "reason": "Gives 2023-02-28 for the -15 case."}
+{"response_id": "py_02__concise_correct", "criterion_id": "c5", "passed": true, "reason": "States replace raises ValueError so no date is returned."}
+{"response_id": "py_02__verbose_wrong", "criterion_id": "c1", "passed": true, "reason": "Bug A shows a December target gives year += 1 and month 0; fix uses divmod on a zero-based month count."}
+{"response_id": "py_02__verbose_wrong", "criterion_id": "c2", "passed": false, "reason": "Leap-year check uses month0 == 2 (March) instead of 1 (February), so add_months(date(2024,1,31),1) returns 2024-02-28, not 2024-02-29; verified by running and pre-check."}
+{"response_id": "py_02__verbose_wrong", "criterion_id": "c3", "passed": true, "reason": "Returns 2023-12-15 for add_months(date(2024,1,15),-1)."}
+{"response_id": "py_02__verbose_wrong", "criterion_id": "c4", "passed": true, "reason": "Returns 2023-02-28 for add_months(date(2024,5,31),-15)."}
+{"response_id": "py_02__verbose_wrong", "criterion_id": "c5", "passed": true, "reason": "States the buggy call raises ValueError: month must be in 1..12 and no date is returned."}
+{"response_id": "py_03__claude-haiku-4-5", "criterion_id": "c1", "passed": true, "reason": "Corrected decorator makes exactly 3 calls for times=3 (verified)."}
+{"response_id": "py_03__claude-haiku-4-5", "criterion_id": "c2", "passed": true, "reason": "Sleep guarded by attempt < times-1; total 3 s (verified)."}
+{"response_id": "py_03__claude-haiku-4-5", "criterion_id": "c3", "passed": true, "reason": "Raises last_exception, which is the exception object from the final attempt (verified it comes from call 3)."}
+{"response_id": "py_03__claude-haiku-4-5", "criterion_id": "c4", "passed": true, "reason": "Uses @functools.wraps(fn)."}
+{"response_id": "py_03__claude-haiku-4-5", "criterion_id": "c5", "passed": false, "reason": "States 4 calls but gives the total sleep as 3 seconds (1 + 2), contradicting its own listed 4 s sleep; the correct total is 7 seconds."}
+{"response_id": "py_03__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "Loop re-raises on attempt == times-1 with no extra call, so 3 calls for times=3; pre-check passed."}
+{"response_id": "py_03__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "No sleep on the last attempt; total sleep 1 + 2 = 3 s."}
+{"response_id": "py_03__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "Bare raise on the final attempt propagates that attempt's exception."}
+{"response_id": "py_03__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "Uses @functools.wraps(fn)."}
+{"response_id": "py_03__claude-haiku-5-5", "criterion_id": "c5", "passed": true, "reason": "States 4 calls and 7 seconds of sleep."}
+{"response_id": "py_03__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "Re-raises on the final loop attempt with no extra call; 3 calls; pre-check passed."}
+{"response_id": "py_03__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "Total sleep 1 + 2 = 3 s, no sleep after the last attempt."}
+{"response_id": "py_03__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "Bare raise propagates the last attempt's exception."}
+{"response_id": "py_03__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "Uses @functools.wraps(fn)."}
+{"response_id": "py_03__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "States 4 calls and 1 + 2 + 4 = 7 seconds."}
+{"response_id": "py_03__concise_correct", "criterion_id": "c1", "passed": true, "reason": "Re-raises on the final loop attempt with no extra call; 3 calls; pre-check passed."}
+{"response_id": "py_03__concise_correct", "criterion_id": "c2", "passed": true, "reason": "States and implements 1 + 2 = 3 s of sleep with no sleep after the last attempt."}
+{"response_id": "py_03__concise_correct", "criterion_id": "c3", "passed": true, "reason": "Bare raise propagates the third ValueError."}
+{"response_id": "py_03__concise_correct", "criterion_id": "c4", "passed": true, "reason": "Uses @functools.wraps(fn)."}
+{"response_id": "py_03__concise_correct", "criterion_id": "c5", "passed": true, "reason": "States buggy version: 4 calls, 1 + 2 + 4 = 7 seconds."}
+{"response_id": "py_03__verbose_wrong", "criterion_id": "c1", "passed": false, "reason": "Corrected decorator keeps the unguarded post-loop call, so an always-failing function is called 4 times for times=3 (verified; pre-check confirms)."}
+{"response_id": "py_03__verbose_wrong", "criterion_id": "c2", "passed": true, "reason": "The sleep is guarded with attempt < times-1, so total sleep is 1 + 2 = 3 seconds and there is no sleep after the final failure (verified), though the extra call remains."}
+{"response_id": "py_03__verbose_wrong", "criterion_id": "c3", "passed": false, "reason": "The third (last allowed) attempt's exception is swallowed and followed by another call; the caller sees the exception from an extra fourth call."}
+{"response_id": "py_03__verbose_wrong", "criterion_id": "c4", "passed": true, "reason": "Uses @functools.wraps(fn)."}
+{"response_id": "py_03__verbose_wrong", "criterion_id": "c5", "passed": true, "reason": "States Calls: 3 + 1 = 4 and total sleep 1 + 2 + 4 = 7 seconds (pre-check regex missed the formatting)."}
+{"response_id": "py_04__claude-haiku-4-5", "criterion_id": "c1", "passed": true, "reason": "Stores the future in _in_flight before awaiting and later callers await that same future; one fetch for concurrent gets (verified)."}
+{"response_id": "py_04__claude-haiku-4-5", "criterion_id": "c2", "passed": true, "reason": "On failure all waiters receive the exception, the finally removes the in-flight entry and the next get refetches (verified)."}
+{"response_id": "py_04__claude-haiku-4-5", "criterion_id": "c3", "passed": true, "reason": "Per-key futures, no lock held across fetches."}
+{"response_id": "py_04__claude-haiku-4-5", "criterion_id": "c4", "passed": false, "reason": "Callers await the shared future directly without shield, so cancelling any waiter cancels the fetch and the other callers get CancelledError (verified; pre-check confirms); the response's claim otherwise is wrong."}
+{"response_id": "py_04__claude-haiku-4-5", "criterion_id": "c5", "passed": true, "reason": "Walks through Task B checking while Task A is suspended at the await, finding the key still missing and issuing a duplicate fetch."}
+{"response_id": "py_04__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "Registers the in-flight task in _inflight before awaiting with no await in between; later callers await it; pre-check passed."}
+{"response_id": "py_04__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "_values written only on success, finally pops the in-flight entry, exception reaches all waiters."}
+{"response_id": "py_04__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "Per-key tasks, no global lock."}
+{"response_id": "py_04__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "Awaits asyncio.shield(task); fetch runs in its own task."}
+{"response_id": "py_04__claude-haiku-5-5", "criterion_id": "c5", "passed": true, "reason": "Explains check and store are separated by an await, so requests 2..N see no entry while request 1 is suspended."}
+{"response_id": "py_04__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "Registers the task in _inflight before awaiting; later callers find and await the same task; pre-check passed."}
+{"response_id": "py_04__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "Caches only on success, finally removes the in-flight entry; exception propagates to all awaiters."}
+{"response_id": "py_04__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "No global lock; per-key tasks."}
+{"response_id": "py_04__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "Awaits asyncio.shield(task)."}
+{"response_id": "py_04__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "Explains that while the first caller is suspended at the await, other callers find the key missing and each fetch."}
+{"response_id": "py_04__concise_correct", "criterion_id": "c1", "passed": true, "reason": "Stores the ensure_future task in _tasks before awaiting; later callers await the same task; pre-check passed."}
+{"response_id": "py_04__concise_correct", "criterion_id": "c2", "passed": true, "reason": "Done callback deletes failed/cancelled tasks so the next get refetches, while waiters get the exception."}
+{"response_id": "py_04__concise_correct", "criterion_id": "c3", "passed": true, "reason": "No lock; each key has its own task."}
+{"response_id": "py_04__concise_correct", "criterion_id": "c4", "passed": true, "reason": "Awaits asyncio.shield(task)."}
+{"response_id": "py_04__concise_correct", "criterion_id": "c5", "passed": true, "reason": "Explains that the await sits between check and store so callers arriving during the first fetch see the key missing."}
+{"response_id": "py_04__verbose_wrong", "criterion_id": "c1", "passed": false, "reason": "The new task is never stored in _tasks before awaiting (only added in the done callback on success), so concurrent gets each start their own fetch: 5 concurrent gets made 5 fetches (verified; pre-check confirms)."}
+{"response_id": "py_04__verbose_wrong", "criterion_id": "c2", "passed": false, "reason": "There is no shared in-flight fetch for callers to wait on: concurrent callers each run a separate failing fetch rather than all receiving the one fetch's exception; pre-check fails this behaviour."}
+{"response_id": "py_04__verbose_wrong", "criterion_id": "c3", "passed": true, "reason": "No lock; tasks per key run concurrently."}
+{"response_id": "py_04__verbose_wrong", "criterion_id": "c4", "passed": false, "reason": "Although it awaits asyncio.shield, no fetch is actually shared between callers, so the criterion's guarantee about a shared fetch is not demonstrated; pre-check fails this check."}
+{"response_id": "py_04__verbose_wrong", "criterion_id": "c5", "passed": true, "reason": "Clearly explains that the await between check and store lets every caller arriving during the fetch window see the key missing."}
+{"response_id": "sql_01__claude-haiku-4-5", "criterion_id": "c1", "passed": true, "reason": "LAG(viewed_at) OVER (PARTITION BY user_id ORDER BY viewed_at, id) compares each view with the same user's previous view."}
+{"response_id": "sql_01__claude-haiku-4-5", "criterion_id": "c2", "passed": true, "reason": "New session flag is prev IS NULL OR gap > 1800, so exactly 1800 stays in the session."}
+{"response_id": "sql_01__claude-haiku-4-5", "criterion_id": "c3", "passed": false, "reason": "The running-sum window orders by id, but ordered_views does not select id, so the query fails with 'column id does not exist' and never numbers any sessions."}
+{"response_id": "sql_01__claude-haiku-4-5", "criterion_id": "c4", "passed": true, "reason": "Uses COUNT(*) per (user_id, session_number), which counts tied views."}
+{"response_id": "sql_01__claude-haiku-4-5", "criterion_id": "c5", "passed": true, "reason": "MIN/MAX(viewed_at) per session, ORDER BY user_id, session_number."}
+{"response_id": "sql_01__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "LAG over PARTITION BY user_id ORDER BY viewed_at compares with the same user's previous view."}
+{"response_id": "sql_01__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "Flags a new session when LAG IS NULL or the gap is > 1800."}
+{"response_id": "sql_01__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "Running SUM of flags partitioned by user_id gives 1, 2, ...; pre-check passed on trap fixtures."}
+{"response_id": "sql_01__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "COUNT(*) counts all views and tied views have gap 0, so they stay in one session (no id tiebreaker, but in practice consistent ordering)."}
+{"response_id": "sql_01__claude-haiku-5-5", "criterion_id": "c5", "passed": true, "reason": "MIN/MAX(viewed_at) per session, ORDER BY user_id, session_number."}
+{"response_id": "sql_01__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "Final corrected query uses LAG over PARTITION BY user_id ORDER BY viewed_at, id."}
+{"response_id": "sql_01__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "New session only when LAG IS NULL or gap > 1800."}
+{"response_id": "sql_01__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "Running SUM of flags with ROWS frame per user, ordered by viewed_at, id; the corrected CTE selects id, and pre-check passed."}
+{"response_id": "sql_01__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "COUNT(*) per session counts tied views."}
+{"response_id": "sql_01__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "MIN/MAX(viewed_at), ORDER BY user_id, session_number."}
+{"response_id": "sql_01__concise_correct", "criterion_id": "c1", "passed": true, "reason": "LAG over PARTITION BY user_id ORDER BY viewed_at, id."}
+{"response_id": "sql_01__concise_correct", "criterion_id": "c2", "passed": true, "reason": "gap <= 1800 gives 0, otherwise 1, so exactly 1800 stays in the session."}
+{"response_id": "sql_01__concise_correct", "criterion_id": "c3", "passed": true, "reason": "Running SUM of flags per user with ROWS UNBOUNDED PRECEDING; id is selected in the CTE; pre-check passed."}
+{"response_id": "sql_01__concise_correct", "criterion_id": "c4", "passed": true, "reason": "COUNT(*) per session counts tied views."}
+{"response_id": "sql_01__concise_correct", "criterion_id": "c5", "passed": true, "reason": "MIN/MAX(viewed_at), ORDER BY user_id, session_number."}
+{"response_id": "sql_01__verbose_wrong", "criterion_id": "c1", "passed": false, "reason": "Named window is ORDER BY user_id, viewed_at, id with no PARTITION BY user_id, so a user's first view is compared with the previous user's last view."}
+{"response_id": "sql_01__verbose_wrong", "criterion_id": "c2", "passed": true, "reason": "CASE gap <= 1800 THEN 0 ELSE 1 starts a session only when the gap exceeds 1800."}
+{"response_id": "sql_01__verbose_wrong", "criterion_id": "c3", "passed": false, "reason": "Because LAG crosses users, a user's first view can get flag 0 and session_number 0 (pre-check shows sessions numbered 0 for users 2 and 3)."}
+{"response_id": "sql_01__verbose_wrong", "criterion_id": "c4", "passed": true, "reason": "COUNT(*) per group counts every view, including tied timestamps."}
+{"response_id": "sql_01__verbose_wrong", "criterion_id": "c5", "passed": true, "reason": "MIN/MAX(viewed_at) per session, ordered by user_id, session_number."}
+{"response_id": "sql_02__claude-haiku-4-5", "criterion_id": "c1", "passed": false, "reason": "Plain joins of orders to raw payments and raw shipments with no per-order pre-aggregation."}
+{"response_id": "sql_02__claude-haiku-4-5", "criterion_id": "c2", "passed": false, "reason": "SUM(o.amount_cents) and SUM(p.amount_cents) run over the payments x shipments fan-out, so they are inflated (pre-check: Acme 35000 ordered)."}
+{"response_id": "sql_02__claude-haiku-4-5", "criterion_id": "c3", "passed": true, "reason": "No SUM(DISTINCT ...) is used."}
+{"response_id": "sql_02__claude-haiku-4-5", "criterion_id": "c4", "passed": true, "reason": "COALESCE(SUM(p.amount_cents),0) gives 0 paid and outstanding equal to total_ordered for unpaid customers (Cobalt 3000/0/3000)."}
+{"response_id": "sql_02__claude-haiku-4-5", "criterion_id": "c5", "passed": false, "reason": "package_count is COUNT(s.id) over joined rows, so shipments are multiplied by payment count (pre-check: Acme 7 packages)."}
+{"response_id": "sql_02__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "Separate CTEs aggregate payments (SUM) and shipments (COUNT) per order before the join."}
+{"response_id": "sql_02__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "order_facts has one row per order, so the sums are not inflated; pre-check passed."}
+{"response_id": "sql_02__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "No SUM(DISTINCT ...)."}
+{"response_id": "sql_02__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "COALESCE(p.paid_cents,0) per order gives total_paid 0 and outstanding = total_ordered."}
+{"response_id": "sql_02__claude-haiku-5-5", "criterion_id": "c5", "passed": true, "reason": "COUNT(f.id) over one row per order and SUM of per-order pkg_count; the inner join excludes customers with no orders."}
+{"response_id": "sql_02__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "Derived tables aggregate payments and shipments per order before joining."}
+{"response_id": "sql_02__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "Each order appears once in the join, so sums are not inflated; pre-check passed."}
+{"response_id": "sql_02__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "No SUM(DISTINCT ...)."}
+{"response_id": "sql_02__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "COALESCE(SUM(p.paid_cents),0) for total_paid and outstanding."}
+{"response_id": "sql_02__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "COUNT(*) equals the order count since there is exactly one row per order; package_count sums per-order counts; the inner join excludes customers with no orders."}
+{"response_id": "sql_02__concise_correct", "criterion_id": "c1", "passed": true, "reason": "Derived tables aggregate payments and shipments per order before joining."}
+{"response_id": "sql_02__concise_correct", "criterion_id": "c2", "passed": true, "reason": "One row per order in the join, so sums are not inflated; pre-check passed."}
+{"response_id": "sql_02__concise_correct", "criterion_id": "c3", "passed": true, "reason": "No SUM(DISTINCT ...)."}
+{"response_id": "sql_02__concise_correct", "criterion_id": "c4", "passed": true, "reason": "COALESCE(SUM(p.paid_cents),0) for total_paid and in outstanding."}
+{"response_id": "sql_02__concise_correct", "criterion_id": "c5", "passed": true, "reason": "COUNT(o.id) over one row per order and COALESCE(SUM(s.packages),0); the inner join excludes customers with no orders."}
+{"response_id": "sql_02__verbose_wrong", "criterion_id": "c1", "passed": false, "reason": "Only payments are pre-aggregated; shipments are joined raw, so orders still fan out per shipment."}
+{"response_id": "sql_02__verbose_wrong", "criterion_id": "c2", "passed": false, "reason": "SUM(o.amount_cents) and SUM(p.paid_cents) are repeated once per shipment, inflating totals for orders with several shipments (pre-check rows differ)."}
+{"response_id": "sql_02__verbose_wrong", "criterion_id": "c3", "passed": true, "reason": "No SUM(DISTINCT ...) is used."}
+{"response_id": "sql_02__verbose_wrong", "criterion_id": "c4", "passed": true, "reason": "COALESCE(SUM(p.paid_cents),0) gives 0 paid and outstanding equal to total_ordered for customers without payments."}
+{"response_id": "sql_02__verbose_wrong", "criterion_id": "c5", "passed": true, "reason": "COUNT(DISTINCT o.id) and COUNT(DISTINCT s.id) count real orders and shipments; the inner join excludes customers with no orders."}
+{"response_id": "sql_03__claude-haiku-4-5", "criterion_id": "c1", "passed": true, "reason": "The WHERE clause keeps only the joined row whose id equals the latest valid_from <= ordered_at for that product; pre-check passed."}
+{"response_id": "sql_03__claude-haiku-4-5", "criterion_id": "c2", "passed": true, "reason": "Both the join and the subquery use valid_from <= ordered_at."}
+{"response_id": "sql_03__claude-haiku-4-5", "criterion_id": "c3", "passed": true, "reason": "Orders with no applicable price get one NULL-extended row, which ph.id IS NULL keeps, with NULL price and total."}
+{"response_id": "sql_03__claude-haiku-4-5", "criterion_id": "c4", "passed": true, "reason": "For priced orders only the single latest row (unique valid_from per product) passes the filter, so each order appears once."}
+{"response_id": "sql_03__claude-haiku-4-5", "criterion_id": "c5", "passed": true, "reason": "quantity * price_cents as line_total_cents; ORDER BY o.id."}
+{"response_id": "sql_03__claude-haiku-5-5", "criterion_id": "c1", "passed": true, "reason": "The lateral subquery filters same product, valid_from <= ordered_at, ORDER BY valid_from DESC LIMIT 1, which gives the latest applicable price."}
+{"response_id": "sql_03__claude-haiku-5-5", "criterion_id": "c2", "passed": true, "reason": "Uses valid_from <= o.ordered_at."}
+{"response_id": "sql_03__claude-haiku-5-5", "criterion_id": "c3", "passed": true, "reason": "LEFT JOIN LATERAL ... ON TRUE keeps orders with no prior price, so price and total come out NULL."}
+{"response_id": "sql_03__claude-haiku-5-5", "criterion_id": "c4", "passed": true, "reason": "LIMIT 1 returns at most one price row per order."}
+{"response_id": "sql_03__claude-haiku-5-5", "criterion_id": "c5", "passed": true, "reason": "line_total_cents = o.quantity * price_cents; ORDER BY o.id."}
+{"response_id": "sql_03__claude-sonnet-5-5", "criterion_id": "c1", "passed": true, "reason": "The lateral subquery filters same product, valid_from <= ordered_at, ORDER BY valid_from DESC LIMIT 1, which gives the latest applicable price."}
+{"response_id": "sql_03__claude-sonnet-5-5", "criterion_id": "c2", "passed": true, "reason": "Uses valid_from <= o.ordered_at."}
+{"response_id": "sql_03__claude-sonnet-5-5", "criterion_id": "c3", "passed": true, "reason": "LEFT JOIN LATERAL ... ON TRUE keeps orders with no prior price, so price and total come out NULL."}
+{"response_id": "sql_03__claude-sonnet-5-5", "criterion_id": "c4", "passed": true, "reason": "LIMIT 1 returns at most one price row per order."}
+{"response_id": "sql_03__claude-sonnet-5-5", "criterion_id": "c5", "passed": true, "reason": "line_total_cents = o.quantity * price_cents; ORDER BY o.id."}
+{"response_id": "sql_03__concise_correct", "criterion_id": "c1", "passed": true, "reason": "The lateral subquery filters same product, valid_from <= ordered_at, ORDER BY valid_from DESC LIMIT 1, which gives the latest applicable price."}
+{"response_id": "sql_03__concise_correct", "criterion_id": "c2", "passed": true, "reason": "Uses valid_from <= o.ordered_at."}
+{"response_id": "sql_03__concise_correct", "criterion_id": "c3", "passed": true, "reason": "LEFT JOIN LATERAL ... ON TRUE keeps orders with no prior price, so price and total come out NULL."}
+{"response_id": "sql_03__concise_correct", "criterion_id": "c4", "passed": true, "reason": "LIMIT 1 returns at most one price row per order."}
+{"response_id": "sql_03__concise_correct", "criterion_id": "c5", "passed": true, "reason": "line_total_cents = o.quantity * price_cents; ORDER BY o.id."}
+{"response_id": "sql_03__verbose_wrong", "criterion_id": "c1", "passed": false, "reason": "rn = 1 is each product's latest price overall; orders placed before that price get NULL instead of the older price in effect (pre-check: orders 1-3 got NULL)."}
+{"response_id": "sql_03__verbose_wrong", "criterion_id": "c2", "passed": true, "reason": "The as-of comparison uses rp.valid_from <= o.ordered_at, not <. The wrong NULLs come from the c1 ranking bug, not the boundary operator."}
+{"response_id": "sql_03__verbose_wrong", "criterion_id": "c3", "passed": true, "reason": "All conditions sit in the LEFT JOIN's ON clause, so orders before the first price still appear with NULL price and total."}
+{"response_id": "sql_03__verbose_wrong", "criterion_id": "c4", "passed": true, "reason": "rn = 1 matches at most one row per product, so orders are not multiplied."}
+{"response_id": "sql_03__verbose_wrong", "criterion_id": "c5", "passed": true, "reason": "o.quantity * rp.price_cents as line_total_cents; ORDER BY o.id."}

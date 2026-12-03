@@ -116,8 +116,10 @@ def test_markdown_embeds_charts_and_definitions() -> None:
 @pytest.mark.parametrize(
     ("overrides", "note"),
     [
-        ({"n_human_grades": 0}, "No human grades yet"),
-        ({"n_human_grades": 20}, "Human grades cover 20 of 50 responses"),
+        ({"n_human_grades": 0}, "No grades yet"),
+        ({"n_human_grades": 20}, "Grades cover 20 of 50 responses"),
+        ({"grades_label": "reference grades by model X"},
+         "measured against **reference grades by model X**, not human grades"),
         ({"n_judge_records": 0}, "No judge outputs yet"),
         ({"run_id": "run-7"}, ", run `run-7` only."),
         ({"n_judgments_used": 25}, "30 judge records (25 used: the latest judgment per item)"),
@@ -128,7 +130,8 @@ def test_markdown_notes(overrides: dict[str, object], note: str) -> None:
 
 
 def test_full_grades_add_no_coverage_note() -> None:
-    assert "Human grades cover" not in render_markdown(SUMMARIES, context())
+    text = render_markdown(SUMMARIES, context())
+    assert "Grades cover" not in text and "not human grades" not in text
 
 
 def test_charts_render_with_missing_negative_and_zero_values(tmp_path: Path) -> None:
@@ -173,7 +176,7 @@ def test_readme_block_marks_pending_agreement_and_scope() -> None:
     assert block.startswith(README_START) and block.endswith(README_END)
     assert "from 50 responses to 4 of 10 prompts and 0 human grades" in block
     assert "responses exist for 4 of the 10 prompts" in block
-    assert "κ and ρ are pending human grades" in block
+    assert "κ and ρ are pending grades" in block
     holistic = next(line for line in block.splitlines() if "| holistic |" in line)
     assert holistic.count(PENDING) == 2
     pairwise = next(line for line in block.splitlines() if "| pairwise |" in line)
@@ -200,3 +203,16 @@ def test_update_readme_replaces_only_the_marked_section(tmp_path: Path) -> None:
     readme.write_text("no markers here", encoding="utf-8")
     with pytest.raises(ValueError, match="results:start"):
         update_readme(readme, "x")
+
+
+def test_readme_block_flags_model_generated_grades() -> None:
+    block = render_readme_results(
+        SUMMARIES, context(n_prompts_answered=10, grades_label="reference grades by model X")
+    )
+    assert "50 reference grades by model X" in block
+    assert "κ and ρ are measured against reference grades by model X, not human grades" in block
+
+
+def test_agreement_chart_names_the_grades(tmp_path: Path) -> None:
+    plot_agreement(SUMMARIES, tmp_path / "a.png", "reference grades by model X")
+    assert (tmp_path / "a.png").read_bytes()[:8] == PNG

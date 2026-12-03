@@ -14,6 +14,7 @@ where a value is missing so a missing bar is never mistaken for zero. The markdo
 table is the table view for every chart.
 """
 
+import textwrap
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -58,6 +59,11 @@ class ReportContext:
     run_id: str | None = None
     n_judgments_used: int | None = None  # after keeping only the latest judgment per item
     n_prompts_answered: int | None = None  # prompts that have at least one response
+    grades_label: str = "human grades"  # what the agreement metrics are measured against
+
+    @property
+    def human_graded(self) -> bool:
+        return self.grades_label == "human grades"
 
 
 # ---------------------------------------------------------------------------
@@ -115,15 +121,15 @@ COLUMNS: list[Column] = [
 ]
 
 DEFINITIONS = """\
-- **QW κ**: quadratic weighted Cohen's kappa against the human grades; human and \
-decomposed scores are mapped to five bands first ([0, .2)→1 … [.8, 1]→5). 1 is perfect \
-agreement, 0 is chance.
-- **Spearman ρ**: rank correlation between raw judge scores and raw human scores.
-- **Criterion F1**: decomposed verdicts vs human verdicts, with *criterion failed* as \
+- **QW κ**: quadratic weighted Cohen's kappa against the grades (human grades unless a \
+note above says otherwise); graded and decomposed scores are mapped to five bands \
+first ([0, .2)→1 … [.8, 1]→5). 1 is perfect agreement, 0 is chance.
+- **Spearman ρ**: rank correlation between raw judge scores and raw graded scores.
+- **Criterion F1**: decomposed verdicts vs graded verdicts, with *criterion failed* as \
 the positive class (a judge that passes everything scores 0). Macro averages over \
 (prompt, criterion); micro pools every decision.
-- **Pairwise agreement**: share of ordered runs whose winner matches the human gold \
-winner (a tie when human scores are within 0.05).
+- **Pairwise agreement**: share of ordered runs whose winner matches the gold winner \
+from the grades (a tie when graded scores are within 0.05).
 - **Flip rate**: how often a matchup's winner changes when the two responses swap \
 slots. A→B counts 1, A→tie counts 0.5. "No ties" leaves out matchups with any tie.
 - **Rubber-stamp**: share of `verbose_wrong` responses rated ≥ 4/5 (holistic) or \
@@ -133,7 +139,7 @@ slots. A→B counts 1, A→tie counts 0.5. "No ties" leaves out matchups with an
 - **Cost / 100 evals**: mean cost of one judgment × 100 (pairwise: one ordered run), \
 including judgments that failed to parse. **Mean latency** is per judge call.
 - **Self-preference Δ**: how much more the judge over-scores responses from its own \
-model family than other families, relative to the human grades (positive = favours \
+model family than other families, relative to the grades (positive = favours \
 itself).
 - **—**: not applicable to this mode, or not computable yet."""
 
@@ -144,14 +150,19 @@ def _warnings(summaries: Sequence[JudgeSummary], context: ReportContext) -> list
         notes.append(
             "No judge outputs yet. Run `judge-bench judge --judges <model,...>` first."
         )
+    if not context.human_graded:
+        notes.append(
+            f"Agreement metrics (κ, ρ, F1, pairwise agreement, self-preference) are measured "
+            f"against **{context.grades_label}**, not human grades."
+        )
     if context.n_human_grades == 0:
         notes.append(
-            "No human grades yet, so every agreement metric (κ, ρ, F1, pairwise agreement) "
+            "No grades yet, so every agreement metric (κ, ρ, F1, pairwise agreement) "
             "is —. Grade the responses with `judge-bench grade`."
         )
     elif context.n_human_grades < context.n_responses:
         notes.append(
-            f"Human grades cover {context.n_human_grades} of {context.n_responses} "
+            f"Grades cover {context.n_human_grades} of {context.n_responses} "
             "responses; agreement metrics use only the graded ones."
         )
     if any(s.self_preference_delta is None for s in summaries) and summaries:
@@ -207,7 +218,7 @@ def render_mode_comparison(summaries: Sequence[JudgeSummary]) -> list[str]:
         "## Holistic vs decomposed rubric",
         "",
         "Each cell is *holistic / decomposed*. Δκ is decomposed minus holistic "
-        "(positive = the rubric agrees better with humans).",
+        "(positive = the rubric agrees better with the grades).",
         "",
         "| Judge model | QW κ | Δκ | Spearman ρ | Rubber-stamp | Parse failures "
         "| Cost / 100 evals |",
@@ -232,7 +243,7 @@ def render_pairwise(summaries: Sequence[JudgeSummary]) -> list[str]:
     return [
         "## Pairwise judges (swap-augmented)",
         "",
-        "| Judge model | Agreement with human winner | Flip rate (all / no ties) | "
+        "| Judge model | Agreement with gold winner | Flip rate (all / no ties) | "
         "Verbose beats concise | Matchups judged both ways | Cost / 100 evals |",
         "|---|---|---|---|---|---|",
         *rows,
@@ -246,7 +257,8 @@ def render_markdown(summaries: Sequence[JudgeSummary], context: ReportContext) -
         "# judge-bench results",
         "",
         f"Generated {context.generated_at:%Y-%m-%d %H:%M %Z} from {context.n_prompts} "
-        f"prompts, {context.n_responses} responses, {context.n_human_grades} human grades "
+        f"prompts, {context.n_responses} responses, {context.n_human_grades} "
+        f"{context.grades_label} "
         f"and {context.n_judge_records} judge records"
         + (
             f" ({context.n_judgments_used} used: the latest judgment per item)"
@@ -315,11 +327,25 @@ def _metric(
 FIG_HEIGHT_IN = 4.2
 TOP_TITLE_IN = 0.28
 TOP_SUBTITLE_IN = 0.52
+SUBTITLE_LINE_IN = 0.19
 TOP_LEGEND_IN = 0.72
 LEGEND_ROW_IN = 0.24
 BOTTOM_IN = 0.5
 LEFT_IN = 0.55
 RIGHT_IN = 0.15
+SUBTITLE_CHARS_PER_IN = 15  # measured ~16.9 at 8.5 pt; long subtitles wrap, never clip
+
+
+@dataclass(frozen=True)
+class _Chart:
+    fig: Figure
+    ax: Axes
+    subtitle_lines: list[str]
+
+    @property
+    def extra_top_in(self) -> float:
+        """Room taken by subtitle lines beyond the first."""
+        return (len(self.subtitle_lines) - 1) * SUBTITLE_LINE_IN
 
 
 def _legend_columns(n_series: int) -> int:
@@ -331,22 +357,26 @@ def _top_plot_in(n_series: int) -> float:
     return TOP_LEGEND_IN + rows * LEGEND_ROW_IN + 0.2
 
 
-def _new_figure(n_groups: int, n_series: int) -> tuple[Figure, Axes]:
+def _new_chart(n_groups: int, n_series: int, subtitle: str) -> _Chart:
     slot_in = max(1.5, 0.22 * n_series + 0.9)  # bars plus room for the tick label
     width = max(5.6, LEFT_IN + RIGHT_IN + n_groups * slot_in)
-    fig = Figure(figsize=(width, FIG_HEIGHT_IN), dpi=DPI, facecolor=SURFACE)
+    lines = textwrap.wrap(subtitle, max(30, int((width - 0.3) * SUBTITLE_CHARS_PER_IN)))
+    extra = (len(lines) - 1) * SUBTITLE_LINE_IN
+    height = FIG_HEIGHT_IN + extra
+    fig = Figure(figsize=(width, height), dpi=DPI, facecolor=SURFACE)
     FigureCanvasAgg(fig)
     fig.subplots_adjust(
         left=LEFT_IN / width,
         right=1 - RIGHT_IN / width,
-        top=1 - _top_plot_in(n_series) / FIG_HEIGHT_IN,
-        bottom=BOTTOM_IN / FIG_HEIGHT_IN,
+        top=1 - (_top_plot_in(n_series) + extra) / height,
+        bottom=BOTTOM_IN / height,
     )
     ax = fig.add_subplot(1, 1, 1, facecolor=SURFACE)
-    return fig, ax
+    return _Chart(fig, ax, lines)
 
 
-def _style_axes(fig: Figure, ax: Axes, title: str, subtitle: str) -> None:
+def _style_axes(chart: _Chart, title: str) -> None:
+    fig, ax = chart.fig, chart.ax
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
     ax.spines["bottom"].set_color(BASELINE)
@@ -356,10 +386,12 @@ def _style_axes(fig: Figure, ax: Axes, title: str, subtitle: str) -> None:
     ax.grid(axis="y", color=GRID, linewidth=0.75, linestyle="-")
     ax.set_axisbelow(True)
     x0 = 0.15 / fig.get_figwidth()
-    fig.text(x0, 1 - TOP_TITLE_IN / FIG_HEIGHT_IN, title, fontsize=11, fontweight="bold",
+    height = fig.get_figheight()
+    fig.text(x0, 1 - TOP_TITLE_IN / height, title, fontsize=11, fontweight="bold",
              color=TEXT_PRIMARY, va="baseline")
-    fig.text(x0, 1 - TOP_SUBTITLE_IN / FIG_HEIGHT_IN, subtitle, fontsize=8.5,
-             color=TEXT_SECONDARY, va="baseline")
+    for i, line in enumerate(chart.subtitle_lines):
+        fig.text(x0, 1 - (TOP_SUBTITLE_IN + i * SUBTITLE_LINE_IN) / height, line,
+                 fontsize=8.5, color=TEXT_SECONDARY, va="baseline")
 
 
 def _draw_bar(
@@ -400,6 +432,7 @@ def _grouped_bars(
     *,
     ylim: tuple[float, float],
     value_label: Callable[[float], str],
+    extra_top_in: float = 0.0,
 ) -> None:
     n = len(series)
     ax.set_xlim(-0.5, len(groups) - 0.5)
@@ -442,7 +475,10 @@ def _grouped_bars(
     fig.legend(
         handles=[Patch(facecolor=SERIES[i], label=label) for i, (label, _) in enumerate(series)],
         loc="upper left",
-        bbox_to_anchor=(0.15 / fig.get_figwidth(), 1 - TOP_LEGEND_IN / FIG_HEIGHT_IN + 0.02),
+        bbox_to_anchor=(
+            0.15 / fig.get_figwidth(),
+            1 - (TOP_LEGEND_IN + extra_top_in) / fig.get_figheight() + 0.02,
+        ),
         ncol=_legend_columns(n),
         frameon=False,
         fontsize=8.5,
@@ -455,20 +491,24 @@ def _grouped_bars(
 
 
 def _empty_chart(path: Path, title: str, message: str) -> None:
-    fig, ax = _new_figure(1, 1)
-    _style_axes(fig, ax, title, message)
+    chart = _new_chart(1, 1, message)
+    _style_axes(chart, title)
+    ax = chart.ax
     ax.set_xticks([])
     ax.set_yticks([])
     ax.spines["bottom"].set_visible(False)
     ax.text(0.5, 0.5, "No data yet", transform=ax.transAxes, ha="center", va="center",
             fontsize=11, color=TEXT_SECONDARY)
-    fig.savefig(path, facecolor=SURFACE)
+    chart.fig.savefig(path, facecolor=SURFACE)
 
 
-def plot_agreement(summaries: Sequence[JudgeSummary], path: Path) -> None:
+def plot_agreement(
+    summaries: Sequence[JudgeSummary], path: Path, grades_label: str = "human grades"
+) -> None:
     """Holistic vs decomposed quadratic weighted kappa per judge model (§3.3)."""
-    title = "Human–judge agreement"
-    subtitle = "Quadratic weighted κ vs human grades · higher is better · 1 = perfect, 0 = chance"
+    human = grades_label == "human grades"
+    title = "Human–judge agreement" if human else "Judge agreement with reference grades"
+    subtitle = f"Quadratic weighted κ vs {grades_label} · higher is better · 1 = perfect"
     models = _judge_models(summaries, {"holistic", "decomposed"})
     if not models:
         _empty_chart(path, title, subtitle)
@@ -479,18 +519,20 @@ def plot_agreement(summaries: Sequence[JudgeSummary], path: Path) -> None:
     ]
     values = [v for _, vs in series for v in vs if v is not None]
     low = min([0.0, *values])
-    fig, ax = _new_figure(len(models), len(series))
-    _style_axes(fig, ax, title, subtitle)
+    chart = _new_chart(len(models), len(series), subtitle)
+    _style_axes(chart, title)
     _grouped_bars(
-        fig, ax, models, series,
+        chart.fig, chart.ax, models, series,
         ylim=(low - 0.2 if low < 0 else 0.0, 1.15),
         value_label=lambda v: f"{v:.2f}",
+        extra_top_in=chart.extra_top_in,
     )
-    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.1f}"))
+    chart.ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.1f}"))
     if not values:
-        ax.text(0.5, 0.55, "Needs human grades: run `judge-bench grade`", transform=ax.transAxes,
-                ha="center", va="center", fontsize=10, color=TEXT_SECONDARY)
-    fig.savefig(path, facecolor=SURFACE)
+        chart.ax.text(0.5, 0.55, "Needs grades: run `judge-bench grade`",
+                      transform=chart.ax.transAxes, ha="center", va="center", fontsize=10,
+                      color=TEXT_SECONDARY)
+    chart.fig.savefig(path, facecolor=SURFACE)
 
 
 def plot_failure_modes(summaries: Sequence[JudgeSummary], path: Path) -> None:
@@ -511,16 +553,17 @@ def plot_failure_modes(summaries: Sequence[JudgeSummary], path: Path) -> None:
         ("Verbose beats concise", [_metric(summaries, m, "pairwise",
                                            "verbose_beats_concise_rate") for m in models]),
     ]
-    fig, ax = _new_figure(len(models), len(series))
-    _style_axes(fig, ax, title, subtitle)
+    chart = _new_chart(len(models), len(series), subtitle)
+    _style_axes(chart, title)
     _grouped_bars(
-        fig, ax, models, series,
+        chart.fig, chart.ax, models, series,
         ylim=(0.0, 1.12),
         value_label=lambda v: f"{v:.0%}",
+        extra_top_in=chart.extra_top_in,
     )
-    ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
-    ax.yaxis.set_major_formatter(PercentFormatter(xmax=1.0, decimals=0))
-    fig.savefig(path, facecolor=SURFACE)
+    chart.ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
+    chart.ax.yaxis.set_major_formatter(PercentFormatter(xmax=1.0, decimals=0))
+    chart.fig.savefig(path, facecolor=SURFACE)
 
 
 def write_report(
@@ -532,7 +575,7 @@ def write_report(
     summary_path.write_text(render_markdown(summaries, context), encoding="utf-8")
     agreement_path = reports_dir / AGREEMENT_CHART
     failure_path = reports_dir / FAILURE_CHART
-    plot_agreement(summaries, agreement_path)
+    plot_agreement(summaries, agreement_path, context.grades_label)
     plot_failure_modes(summaries, failure_path)
     return [summary_path, agreement_path, failure_path]
 
@@ -566,7 +609,7 @@ def _scope_line(summaries: Sequence[JudgeSummary], context: ReportContext) -> st
     return (
         f"_Generated by `judge-bench analyze --update-readme` on "
         f"{context.generated_at:%Y-%m-%d} from {context.n_responses} responses to {answered} "
-        f"prompts and {context.n_human_grades} human grades. Judges: {judges}._"
+        f"prompts and {context.n_human_grades} {context.grades_label}. Judges: {judges}._"
     )
 
 
@@ -620,11 +663,15 @@ def render_readme_results(summaries: Sequence[JudgeSummary], context: ReportCont
             f"responses exist for {context.n_prompts_answered} of the {context.n_prompts} "
             "prompts"
         )
+    if not context.human_graded and context.n_human_grades:
+        preliminary.append(
+            f"κ and ρ are measured against {context.grades_label}, not human grades"
+        )
     if context.n_human_grades == 0:
-        preliminary.append("κ and ρ are pending human grades (`judge-bench grade`)")
+        preliminary.append("κ and ρ are pending grades (`judge-bench grade`)")
     elif context.n_human_grades < context.n_responses:
         preliminary.append(
-            f"human grades cover {context.n_human_grades} of {context.n_responses} responses"
+            f"grades cover {context.n_human_grades} of {context.n_responses} responses"
         )
     if preliminary:
         lines += [f"> **Preliminary:** {'; '.join(preliminary)}.", ""]

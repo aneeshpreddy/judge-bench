@@ -540,12 +540,23 @@ def analyze(
                      help="Also regenerate the results section of README.md from the data."),
     ] = False,
     readme: Annotated[Path, typer.Option(help="README to update.")] = Path("README.md"),
+    grades_file: Annotated[
+        Path | None,
+        typer.Option("--grades",
+                     help="Grades to measure agreement against "
+                          "(default: <data-dir>/human_grades.jsonl)."),
+    ] = None,
+    grades_label: Annotated[
+        str,
+        typer.Option(help="How the report describes those grades, e.g. 'reference grades "
+                          "by <model> (model-generated, not human)'."),
+    ] = "human grades",
 ) -> None:
     """Compute the metrics and write reports/benchmark_summary.md plus charts."""
     prompts = load_prompts(data_dir / "prompts.jsonl")
     responses_path = data_dir / "responses.jsonl"
     responses = load_responses(responses_path, prompts) if responses_path.exists() else {}
-    grades_path = data_dir / "human_grades.jsonl"
+    grades_path = grades_file or data_dir / "human_grades.jsonl"
     grades = load_human_grades(grades_path, prompts, responses) if grades_path.exists() else {}
     records = load_judge_outputs(judge_outputs or data_dir / "judge_outputs")
     if run_id is not None:
@@ -560,6 +571,7 @@ def analyze(
         run_id=run_id,
         n_judgments_used=len(latest_records(records)),
         n_prompts_answered=len({r.prompt_id for r in responses.values()}),
+        grades_label=grades_label,
     )
     paths = write_report(summaries, context, reports_dir)
     if update_readme_file:
