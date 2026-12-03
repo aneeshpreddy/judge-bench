@@ -52,6 +52,7 @@ select = ["E", "F", "I", "UP", "B"]
 python_version = "3.11"
 strict = true
 plugins = ["pydantic.mypy"]
+mypy_path = "scripts"
 
 [[tool.mypy.overrides]]
 module = ["sklearn.*", "scipy.*"]

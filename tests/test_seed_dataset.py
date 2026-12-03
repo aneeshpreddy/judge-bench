@@ -28,7 +28,7 @@ SEEDS = seed.build_seed_prompts()
 def test_bank_structure() -> None:
     items = [s.item for s in SEEDS]
     seed.check_structure(items)
-    assert len(items) == 10
+    assert len(items) == 30
     for item in items:
         assert len(item.rubric) == 5
         assert all(c.weight == 1.0 for c in item.rubric)

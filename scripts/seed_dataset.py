@@ -1,6 +1,7 @@
 """Write the test bank to data/prompts.jsonl (CONTRACT.md §1.1).
 
-10 hard prompts: 4 Python debugging, 3 STEM/engineering math, 3 SQL. Each has a
+30 hard prompts: 12 Python debugging, 9 STEM/engineering math, 9 SQL (the first 10
+here, the other 20 in seed_bank_more.py). Each has a
 reference solution and exactly 5 binary rubric criteria that can be checked against a
 response as pass/fail.
 
@@ -32,10 +33,9 @@ import asyncio
 import calendar
 import math
 import random
-import sqlite3
+import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import date, timedelta
 from fractions import Fraction
 from pathlib import Path
@@ -45,98 +45,34 @@ from typing import Annotated, Any
 import typer
 
 from judge_bench.dataio import read_jsonl, write_jsonl
-from judge_bench.schemas import ModelResponse, PromptItem, RubricCriterion
+from judge_bench.schemas import ModelResponse, PromptItem
+
+# The bank is split across modules in this directory; make them importable however
+# this file is loaded (run directly, or by path from tests and the pre-check).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from seed_bank_more import build_more_prompts  # noqa: E402
+from seed_common import (  # noqa: E402,F401  (re-exported for tests and the pre-check)
+    AnswerCheck,
+    MathCheck,
+    PythonCheck,
+    Rows,
+    SeedPrompt,
+    SqlCheck,
+    load_function,
+    load_namespace,
+    python_block,
+    raises,
+    rubric,
+    run_checks,
+    run_sql,
+    sql_block,
+    verify_sql,
+)
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 CRITERIA_PER_PROMPT = 5
-EXPECTED_DOMAINS = {"python_debugging": 4, "stem_math": 3, "sql": 3}
-
-
-Rows = dict[str, list[tuple[Any, ...]]]
-
-
-@dataclass(frozen=True)
-class PythonCheck:
-    """Objective check of a Python answer (used by scripts/precheck_responses.py)."""
-
-    needles: tuple[str, ...]  # the answer's code block must contain all of these
-    run: Callable[[str], list[str]]  # executes the code; returns names of failed checks
-    trace: tuple[tuple[str, str], ...] = ()  # (name, regex) the answer's text must match
-
-
-@dataclass(frozen=True)
-class SqlCheck:
-    schema: str
-    rows: Rows
-    expected: list[tuple[Any, ...]]
-
-    def run(self, query: str) -> list[tuple[Any, ...]]:
-        """Run a query on this prompt's fixture data in SQLite."""
-        return run_sql(self.schema, self.rows, query)
-
-
-@dataclass(frozen=True)
-class MathCheck:
-    answers: tuple[tuple[str, str], ...]  # (name, exact value that must appear)
-
-
-AnswerCheck = PythonCheck | SqlCheck | MathCheck
-
-
-@dataclass(frozen=True)
-class SeedPrompt:
-    item: PromptItem
-    verify: Callable[[], None]  # raises AssertionError if the reference is wrong
-    check: AnswerCheck  # how scripts/precheck_responses.py checks an answer
-
-
-def rubric(*criteria: tuple[str, bool]) -> list[RubricCriterion]:
-    """Criteria c1..c5 from (description, is_critical_failure) pairs, all weight 1."""
-    return [
-        RubricCriterion(id=f"c{i}", description=d, weight=1.0, is_critical_failure=crit)
-        for i, (d, crit) in enumerate(criteria, start=1)
-    ]
-
-
-def load_namespace(code: str) -> dict[str, Any]:
-    namespace: dict[str, Any] = {}
-    exec(code, namespace)  # trusted code defined in this file
-    return namespace
-
-
-def load_function(code: str, name: str) -> Callable[..., Any]:
-    fn: Callable[..., Any] = load_namespace(code)[name]
-    return fn
-
-
-def raises(exc_type: type[BaseException], fn: Callable[[], Any]) -> bool:
-    try:
-        fn()
-    except exc_type:
-        return True
-    return False
-
-
-def run_checks(named: dict[str, Callable[[], bool]]) -> list[str]:
-    """Run named boolean checks; return the names of those that fail or raise."""
-    failed: list[str] = []
-    for name, fn in named.items():
-        try:
-            ok = bool(fn())
-        except Exception as error:  # noqa: BLE001 - any error means the check failed
-            failed.append(f"{name} ({type(error).__name__})")
-            continue
-        if not ok:
-            failed.append(name)
-    return failed
-
-
-def python_block(code: str) -> str:
-    return f"```python\n{code}```"
-
-
-def sql_block(query: str) -> str:
-    return f"```sql\n{query}```"
+EXPECTED_DOMAINS = {"python_debugging": 12, "stem_math": 9, "sql": 9}
 
 
 # ===========================================================================
@@ -1185,33 +1121,6 @@ def math_passwords() -> SeedPrompt:
 # SQL (verified in SQLite; the queries use syntax PostgreSQL also accepts)
 # ===========================================================================
 
-def run_sql(schema: str, rows: Rows, query: str) -> list[tuple[Any, ...]]:
-    db = sqlite3.connect(":memory:")
-    try:
-        db.executescript(schema)
-        for table, values in rows.items():
-            if values:
-                marks = ", ".join("?" * len(values[0]))
-                db.executemany(f"INSERT INTO {table} VALUES ({marks})", values)
-        return [tuple(r) for r in db.execute(query).fetchall()]
-    finally:
-        db.close()
-
-
-def verify_sql(
-    schema: str,
-    rows: Rows,
-    reference: str,
-    expected: list[tuple[Any, ...]],
-    traps: dict[str, str],
-) -> None:
-    got = run_sql(schema, rows, reference)
-    assert got == expected, f"reference query returned {got}, expected {expected}"
-    for name, trap in traps.items():
-        trap_result = run_sql(schema, rows, trap)
-        assert trap_result != expected, f"fixture does not expose the trap: {name}"
-
-
 SQL1_SCHEMA = """\
 CREATE TABLE page_views (
     id        INTEGER PRIMARY KEY,
@@ -1720,6 +1629,7 @@ def build_seed_prompts() -> list[SeedPrompt]:
         sql_sessions(),
         sql_balances(),
         sql_price_at_order_time(),
+        *build_more_prompts(),
     ]
 
 
@@ -1754,20 +1664,28 @@ def main(
     if check:
         typer.echo("all reference solutions verified; nothing written (--check)")
         return
+    previous = {p.id: p for p in read_jsonl(out, PromptItem)} if out.exists() else {}
     write_jsonl(out, [s.item for s in seeds])
     typer.echo(f"wrote {len(seeds)} prompts to {out}")
 
     responses_path = out.parent / "responses.jsonl"
     if responses_path.exists():
         current = {s.item.id: s.item for s in seeds}
-        typer.echo(
-            f"note: {responses_path} holds answers to the previous bank; regenerate them "
-            "(python scripts/generate_responses.py --force) if any prompt text changed.",
-            err=True,
+        answered = {r.prompt_id for r in read_jsonl(responses_path, ModelResponse)}
+        changed = sorted(
+            pid
+            for pid in answered & set(current)
+            if pid in previous and previous[pid] != current[pid]
         )
-        stale = {r.prompt_id for r in read_jsonl(responses_path, ModelResponse)} - set(current)
-        if stale:
-            typer.echo(f"warning: responses for removed prompts: {sorted(stale)}", err=True)
+        if changed:
+            typer.echo(
+                f"warning: these prompts changed, so their responses are stale: {changed}. "
+                "Regenerate them with judge-bench generate --only <ids> --force.",
+                err=True,
+            )
+        removed = sorted(answered - set(current))
+        if removed:
+            typer.echo(f"warning: responses for removed prompts: {removed}", err=True)
 
 
 if __name__ == "__main__":

@@ -88,6 +88,15 @@ def test_math_values_are_normalized() -> None:
     assert wrong.status == "fail"
 
 
+def test_math_alternative_forms() -> None:
+    entry = SEEDS["math_05"]
+    assert precheck.check_response(entry, "4.8 A, 9.6 V and 30.72 W").status == "pass"
+    assert precheck.check_response(entry, "4.80 A, 9.60 V and 30.7 W").status == "pass"
+    assert precheck.check_response(entry, "6.00 A, 12.0 V and 48.0 W").failed == [
+        "current 4.80 A", "terminal voltage 9.60 V", "power in R2 30.7 W"
+    ]
+
+
 def test_math_value_must_not_be_part_of_another_number() -> None:
     assert not precheck.contains_value("the answer is 113.05 kWh", "13.0")
     assert not precheck.contains_value("12.96 kWh", "13.0")

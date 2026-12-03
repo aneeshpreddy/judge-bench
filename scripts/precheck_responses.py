@@ -162,7 +162,12 @@ def check_response(seed: Any, text: str) -> CheckResult:
         if got == check.expected:
             return CheckResult("pass")
         return CheckResult("fail", ["result rows differ from the expected rows"], f"got {got}")
-    missing = [name for name, value in check.answers if not contains_value(text, value)]
+    # A value may list accepted forms separated by "|", e.g. "4.80|4.8".
+    missing = [
+        name
+        for name, value in check.answers
+        if not any(contains_value(text, form) for form in value.split("|"))
+    ]
     return CheckResult("fail" if missing else "pass", missing)
 
 
