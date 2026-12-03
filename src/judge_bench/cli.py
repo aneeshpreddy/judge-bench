@@ -54,8 +54,25 @@ from judge_bench.judges import (
     build_matchups,
 )
 from judge_bench.metrics import compute_summaries, latest_records, load_judge_outputs
-from judge_bench.providers import CompletionRequest, LLMClient, missing_api_keys
-from judge_bench.reports import ReportContext, fmt_number, fmt_rate, fmt_usd, write_report
+from judge_bench.providers import (
+    API_KEY_ENV,
+    CompletionRequest,
+    LLMClient,
+    Provider,
+    ProviderError,
+    RawCompletion,
+    make_backend,
+    missing_api_keys,
+)
+from judge_bench.reports import (
+    ReportContext,
+    fmt_number,
+    fmt_rate,
+    fmt_usd,
+    render_readme_results,
+    update_readme,
+    write_report,
+)
 from judge_bench.schemas import (
     JudgeMode,
     JudgeRecord,
@@ -517,6 +534,12 @@ def analyze(
         Path | None,
         typer.Option(help="Directory of judge outputs (default: <data-dir>/judge_outputs)."),
     ] = None,
+    update_readme_file: Annotated[
+        bool,
+        typer.Option("--update-readme",
+                     help="Also regenerate the results section of README.md from the data."),
+    ] = False,
+    readme: Annotated[Path, typer.Option(help="README to update.")] = Path("README.md"),
 ) -> None:
     """Compute the metrics and write reports/benchmark_summary.md plus charts."""
     prompts = load_prompts(data_dir / "prompts.jsonl")
@@ -536,8 +559,16 @@ def analyze(
         n_judge_records=len(records),
         run_id=run_id,
         n_judgments_used=len(latest_records(records)),
+        n_prompts_answered=len({r.prompt_id for r in responses.values()}),
     )
     paths = write_report(summaries, context, reports_dir)
+    if update_readme_file:
+        try:
+            update_readme(readme, render_readme_results(summaries, context))
+        except (OSError, ValueError) as error:
+            console.print(f"[red]Could not update {readme}: {error}[/red]")
+            raise typer.Exit(1) from error
+        paths.append(readme)
 
     table = Table(title="Benchmark summary (full table in the report)")
     table.add_column("judge", no_wrap=True)
@@ -552,3 +583,81 @@ def analyze(
     console.print(table)
     for path in paths:
         console.print(f"Wrote {path}")
+
+
+# ---------------------------------------------------------------------------
+# check
+# ---------------------------------------------------------------------------
+
+# A cheap model per provider for the key test (each must be in config/pricing.yaml
+# only for real runs; the check itself calls the backend directly and costs a fraction
+# of a cent).
+CHECK_MODELS: dict[Provider, str] = {
+    "anthropic": "claude-haiku-5-5",
+    "openai": "gpt-6-luna",
+    "google": "gemini-3.5-flash-lite",
+}
+
+
+def key_status(exc: BaseException | None) -> tuple[bool, str]:
+    """Whether a key works, judging by the outcome of a one-off test call."""
+    if exc is None:
+        return True, "works"
+    if isinstance(exc, ProviderError):  # the provider answered: the key is fine
+        return True, "works"
+    status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if status in (401, 403):
+        return False, "rejected (invalid, revoked or without access)"
+    if status == 429:
+        return True, "works, but rate-limited or out of quota right now"
+    if status == 404:
+        return False, f"key accepted, but the test model isn't available ({exc})"[:120]
+    return False, f"error: {type(exc).__name__}: {exc}"[:120]
+
+
+@app.command()
+def check(
+    call: Annotated[
+        bool, typer.Option("--call/--no-call", help="Test each key with one tiny API call.")
+    ] = True,
+) -> None:
+    """Show which provider API keys are set, and test that they work."""
+    table = Table(title="API keys")
+    for column in ("provider", "variable", "key", "status"):
+        table.add_column(column)
+    working: list[Provider] = []
+    for provider, variable in API_KEY_ENV.items():
+        value = os.environ.get(variable, "")
+        if not value:
+            table.add_row(provider, variable, "not set", "—")
+            continue
+        masked = f"{value[:7]}…{value[-4:]}" if len(value) > 12 else "set"
+        if not call:
+            table.add_row(provider, variable, masked, "not tested (--no-call)")
+            continue
+        request = CompletionRequest(
+            model=CHECK_MODELS[provider], prompt="Reply with the word ok.", max_output_tokens=256
+        )
+        error: BaseException | None = None
+        try:
+            result: RawCompletion = asyncio.run(make_backend(provider).complete(request))
+            del result
+        except Exception as exc:  # noqa: BLE001 - classified below
+            error = exc
+        ok, status = key_status(error)
+        if ok:
+            working.append(provider)
+        table.add_row(provider, variable, masked, f"[{'green' if ok else 'red'}]{status}[/]")
+    console.print(table)
+    if not call:
+        return
+    if not working:
+        console.print(
+            "No working API key. Add one to .env (see .env.example). Note that a variable "
+            "exported in your shell takes precedence over .env."
+        )
+        raise typer.Exit(1)
+    console.print(
+        "Next: preview a run and its cost with --dry-run, e.g.\n"
+        "  judge-bench judge --judges claude-haiku-5-5 --modes holistic --limit 3 --dry-run"
+    )

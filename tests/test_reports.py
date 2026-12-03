@@ -149,3 +149,54 @@ def test_write_report(tmp_path: Path) -> None:
     paths = write_report(SUMMARIES, context(), tmp_path / "reports")
     assert [p.name for p in paths] == [SUMMARY_FILE, AGREEMENT_CHART, FAILURE_CHART]
     assert all(p.exists() for p in paths)
+
+
+# ---------------------------------------------------------------------------
+# README results block
+# ---------------------------------------------------------------------------
+
+from judge_bench.reports import (  # noqa: E402
+    PENDING,
+    README_END,
+    README_START,
+    render_readme_results,
+    update_readme,
+)
+
+
+def test_readme_block_marks_pending_agreement_and_scope() -> None:
+    no_grades = summary("claude-a", "holistic", rubber_stamp_rate=0.2)
+    block = render_readme_results(
+        [no_grades, SUMMARIES[1], SUMMARIES[2]],
+        context(n_human_grades=0, n_prompts_answered=4),
+    )
+    assert block.startswith(README_START) and block.endswith(README_END)
+    assert "from 50 responses to 4 of 10 prompts and 0 human grades" in block
+    assert "responses exist for 4 of the 10 prompts" in block
+    assert "κ and ρ are pending human grades" in block
+    holistic = next(line for line in block.splitlines() if "| holistic |" in line)
+    assert holistic.count(PENDING) == 2
+    pairwise = next(line for line in block.splitlines() if "| pairwise |" in line)
+    assert PENDING not in pairwise and pairwise.startswith(f"| `claude-a` | pairwise | {MISSING}")
+
+
+def test_readme_block_with_full_grades_has_numbers_and_findings() -> None:
+    block = render_readme_results(SUMMARIES, context(n_prompts_answered=10))
+    assert "Preliminary" not in block and PENDING not in block
+    assert "κ 0.81 → -0.10; rubber-stamping 25% → 0%" in block
+    assert "changed in 12% of matchups" in block and "(10% excluding ties)" in block
+
+
+def test_readme_block_without_results() -> None:
+    assert "No judge results yet." in render_readme_results([], context(n_judge_records=0))
+
+
+def test_update_readme_replaces_only_the_marked_section(tmp_path: Path) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_text(f"intro\n{README_START}\nold\n{README_END}\noutro\n", encoding="utf-8")
+    update_readme(readme, f"{README_START}\nnew\n{README_END}")
+    expected = f"intro\n{README_START}\nnew\n{README_END}\noutro\n"
+    assert readme.read_text(encoding="utf-8") == expected
+    readme.write_text("no markers here", encoding="utf-8")
+    with pytest.raises(ValueError, match="results:start"):
+        update_readme(readme, "x")

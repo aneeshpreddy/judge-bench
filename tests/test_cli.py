@@ -273,3 +273,66 @@ def test_grade_records_keypresses(workspace: FakeBackend) -> None:
     (grade,) = read_jsonl(Path("data/human_grades.jsonl"), HumanGrade)
     assert grade.criterion_scores == {"c1": True, "c2": False, "c3": True}
     assert grade.final_human_score == pytest.approx(0.75)
+
+
+# ---------------------------------------------------------------------------
+# analyze --update-readme and check
+# ---------------------------------------------------------------------------
+
+
+def test_analyze_updates_the_readme(workspace: FakeBackend) -> None:
+    Path("README.md").write_text(
+        "# x\n<!-- results:start -->\nold\n<!-- results:end -->\nrest\n", encoding="utf-8"
+    )
+    invoke("judge", "--judges", JUDGE, "--modes", "holistic")
+    invoke("analyze", "--update-readme")
+    readme = Path("README.md").read_text(encoding="utf-8")
+    assert "old" not in readme and readme.endswith("rest\n")
+    assert f"| `{JUDGE}` | holistic |" in readme and "8 human grades" in readme
+
+
+def test_analyze_update_readme_needs_markers(workspace: FakeBackend) -> None:
+    Path("README.md").write_text("# no markers\n", encoding="utf-8")
+    result = runner.invoke(cli.app, ["analyze", "--update-readme"])
+    assert result.exit_code == 1 and "results:start" in flat(result.output)
+
+
+class AuthError(Exception):
+    status_code = 401
+
+
+class Throttled(Exception):
+    status_code = 429
+
+
+def test_check_reports_each_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    from judge_bench.providers import ProviderError
+
+    outcomes = {"anthropic": None, "openai": AuthError("bad key"),
+                "google": Throttled("slow down")}
+
+    class Backend:
+        def __init__(self, provider: str) -> None:
+            self.provider = provider
+
+        async def complete(self, request: CompletionRequest) -> RawCompletion:
+            outcome = outcomes[self.provider]
+            if outcome is not None:
+                raise outcome
+            raise ProviderError("hit max_tokens")  # the provider answered: key works
+
+    monkeypatch.setattr(cli, "make_backend", Backend)
+    for var in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.setenv(var, "sk-test-1234567890abcd")
+    output = flat(re.sub(r"[│┃┏┓┗┛┡┩━─┳┻╇╈]", " ", invoke("check")))
+    assert "anthropic ANTHROPIC_API_KEY sk-test…abcd works" in output
+    assert "rejected" in output and "rate-limited" in output
+    assert "1234567890" not in output  # the key is masked
+
+
+def test_check_without_any_working_key_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    result = runner.invoke(cli.app, ["check"])
+    assert result.exit_code == 1 and "No working API key" in flat(result.output)
+    assert runner.invoke(cli.app, ["check", "--no-call"]).exit_code == 0

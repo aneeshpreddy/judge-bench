@@ -452,7 +452,8 @@ class GeminiBackend:
         return "Timeout" in name or "Connect" in name
 
 
-def _default_backend(provider: Provider) -> Backend:
+def make_backend(provider: Provider) -> Backend:
+    """A real backend for `provider`, using its API key from the environment."""
     var = API_KEY_ENV[provider]
     api_key = os.environ.get(var)
     if not api_key:
@@ -506,7 +507,7 @@ class LLMClient:
 
     def _backend(self, provider: Provider) -> Backend:
         if provider not in self._backends:
-            self._backends[provider] = _default_backend(provider)
+            self._backends[provider] = make_backend(provider)
         return self._backends[provider]
 
     # -- usage -----------------------------------------------------------------
