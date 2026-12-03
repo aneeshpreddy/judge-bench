@@ -1,5 +1,7 @@
 # judge-bench
 
+[![CI](https://github.com/aneeshpreddy/judge-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/aneeshpreddy/judge-bench/actions/workflows/ci.yml)
+
 **How reliable is an LLM judge, really?** judge-bench measures LLM-as-a-judge
 reliability on programming, math and SQL answers: agreement with blind human grades,
 position bias, verbosity bias, rubber-stamping of confidently wrong answers,
@@ -114,7 +116,7 @@ providers). Every command that spends money has `--dry-run`, every API call is c
 in `.cache/`, and runs are resumable, so nothing is paid for twice.
 
 ```bash
-git clone <repo-url> judge-bench && cd judge-bench
+git clone https://github.com/aneeshpreddy/judge-bench.git && cd judge-bench
 uv venv --python 3.12 && source .venv/bin/activate
 uv pip install -e ".[dev]"                 # or: pip install -e ".[dev]"
 cp .env.example .env                       # add ANTHROPIC_API_KEY
