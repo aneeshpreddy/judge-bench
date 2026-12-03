@@ -411,6 +411,11 @@ def judge(
                      help="Show the reference solution to holistic and pairwise judges too."),
     ] = False,
     concurrency: Annotated[int | None, typer.Option(help="Max concurrent API calls.")] = None,
+    output_dir: Annotated[
+        Path | None,
+        typer.Option(help="Where to write judge outputs (default: <data-dir>/judge_outputs). "
+                     "Use a separate directory for ablations such as --include-reference."),
+    ] = None,
     data_dir: DataDir = Path("data"),
     pricing_path: PricingPath = Path("config/pricing.yaml"),
 ) -> None:
@@ -437,7 +442,7 @@ def judge(
 
     run = run_id or f"run-{datetime.now(UTC):%Y%m%d-%H%M%S}"
     client = make_client(pricing, concurrency)
-    out_dir = data_dir / "judge_outputs"
+    out_dir = output_dir or data_dir / "judge_outputs"
     tasks, skipped = plan_judge_tasks(client, judge_models, selected_modes, prompts, responses,
                                       out_dir, run, include_reference=include_reference,
                                       rejudge=rejudge)
@@ -508,6 +513,10 @@ def analyze(
         "reports"
     ),
     run_id: Annotated[str | None, typer.Option(help="Only use records from this run.")] = None,
+    judge_outputs: Annotated[
+        Path | None,
+        typer.Option(help="Directory of judge outputs (default: <data-dir>/judge_outputs)."),
+    ] = None,
 ) -> None:
     """Compute the metrics and write reports/benchmark_summary.md plus charts."""
     prompts = load_prompts(data_dir / "prompts.jsonl")
@@ -515,7 +524,7 @@ def analyze(
     responses = load_responses(responses_path, prompts) if responses_path.exists() else {}
     grades_path = data_dir / "human_grades.jsonl"
     grades = load_human_grades(grades_path, prompts, responses) if grades_path.exists() else {}
-    records = load_judge_outputs(data_dir / "judge_outputs")
+    records = load_judge_outputs(judge_outputs or data_dir / "judge_outputs")
     if run_id is not None:
         records = [r for r in records if r.run_id == run_id]
     summaries = compute_summaries(prompts, responses, grades, records)

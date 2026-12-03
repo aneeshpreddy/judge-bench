@@ -59,7 +59,7 @@ flowchart LR
     A --> REP["reports/<br/>summary + charts"]
 ```
 
-1. **Test bank.** 10 hard prompts (4 Python debugging, 3 math, 3 SQL), each with a
+1. **Test bank.** 30 hard prompts (12 Python debugging, 9 math, 9 SQL), each with a
    reference solution and 5 binary rubric criteria. Every reference is verified by code
    before it is written: fixed code runs against tests and brute-force oracles, SQL runs
    on fixtures whose trap queries (fan-out joins, `BETWEEN` on timestamps, `RANK` ties)
@@ -121,13 +121,24 @@ cp .env.example .env                       # add ANTHROPIC_API_KEY
 ```
 
 **Option A: reuse the committed dataset** (same prompts and responses, so numbers are
-comparable):
+comparable). `generate` only creates responses that are missing, and `judge` only runs
+judgments that are missing, so these commands also complete a partially built dataset:
 
 ```bash
-judge-bench grade                                      # blind human grades (~40 min)
-judge-bench judge --judges claude-haiku-5-5,claude-haiku-4-5,claude-sonnet-5-5 --dry-run
-judge-bench judge --judges claude-haiku-5-5,claude-haiku-4-5,claude-sonnet-5-5
+MODELS=claude-sonnet-5-5,claude-haiku-5-5,claude-haiku-4-5
+JUDGES=claude-haiku-5-5,claude-haiku-4-5,claude-sonnet-5-5
+
+judge-bench generate --models $MODELS --dry-run && judge-bench generate --models $MODELS
+python scripts/precheck_responses.py                   # optional machine check
+judge-bench grade                                      # blind human grades, resumable
+judge-bench judge --judges $JUDGES --dry-run && judge-bench judge --judges $JUDGES
 judge-bench analyze                                    # -> reports/
+
+# Ablation: holistic and pairwise judges also see the reference solution.
+judge-bench judge --judges $JUDGES --modes holistic,pairwise --include-reference \
+  --output-dir data/judge_outputs_with_reference --run-id with-reference
+judge-bench analyze --judge-outputs data/judge_outputs_with_reference \
+  --reports-dir reports/with_reference
 ```
 
 **Option B: from scratch** (new responses):
@@ -146,15 +157,19 @@ judge-bench analyze
 To check the committed results without any API key, run `judge-bench analyze`: it
 recomputes every metric from `data/judge_outputs/` and `data/human_grades.jsonl`.
 
-Indicative costs from development runs: generating 50 responses with Claude models was
-about $0.80; judging all 50 responses in all three modes (180 judgments) cost $0.11 with
-Claude Haiku 5.5, and the dry run estimates about $4.40 for Haiku 4.5 plus Sonnet 5.5.
+Indicative costs from development runs (10 prompts, 50 responses): generating the
+responses with Claude models cost about $0.80, and judging them in all three modes
+(180 judgments) cost $0.11 with Claude Haiku 5.5; the dry run estimated about $4.40 for
+Haiku 4.5 plus Sonnet 5.5. The full 30-prompt bank is roughly three times that: about
+$2.30 for the 100 new responses and $13–14 for all three judges, plus about $9 for the
+`--include-reference` ablation. Always check the dry run.
 Prices are in `config/pricing.yaml`; a judge without an entry stops the run before any
 call is made.
 
 `judge` options: `--modes holistic,decomposed,pairwise`, `--limit N` (first N prompts),
 `--run-id`, `--rejudge`, `--include-reference` (also show the reference solution to the
-holistic and pairwise judges: the fair-comparison ablation), `--concurrency`.
+holistic and pairwise judges: the fair-comparison ablation), `--output-dir`,
+`--concurrency`. `analyze` takes `--judge-outputs`, `--reports-dir` and `--run-id`.
 
 ## Metrics
 
@@ -188,14 +203,15 @@ Exact definitions, file formats and edge cases are in [CONTRACT.md](CONTRACT.md)
 - **Reproducible and cheap to re-run.** A content-addressed cache keyed on everything
   that affects the output; resumable judge runs that append each record as it
   finishes; dry-run cost estimates; per-run token and spend tracking.
-- **Tested math.** 288 tests: mocked provider SDKs, scripted grading sessions, kappa
+- **Tested math.** 330 tests: mocked provider SDKs, scripted grading sessions, kappa
   cross-checked against the textbook formula, synthetic judges with known answers, and
   mutation checks that the metric tests catch broken rules.
 
 ## Limitations
 
-- **Small bank.** 10 prompts (the contract targets 30–40), so per-mode metrics have wide
-  confidence intervals. Treat differences of a few points as noise.
+- **Small bank.** 30 prompts (the low end of the contract's 30–40), about 150
+  responses: per-mode metrics still have wide confidence intervals, so treat differences
+  of a few points as noise.
 - **One annotator.** Human grades come from a single grader, with no inter-annotator
   agreement measured.
 - **Single provider so far.** The committed responses come from Claude models only, so

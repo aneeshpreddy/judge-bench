@@ -235,6 +235,20 @@ def test_analyze_can_filter_one_run(workspace: FakeBackend) -> None:
     assert "16 judge records (8 used: the latest judgment per item)" in report
 
 
+def test_ablation_outputs_stay_separate(workspace: FakeBackend) -> None:
+    invoke("judge", "--judges", JUDGE, "--modes", "holistic")
+    invoke("judge", "--judges", JUDGE, "--modes", "holistic", "--include-reference",
+           "--output-dir", "data/judge_outputs_with_reference")
+    assert len(read_judge_records(outputs("holistic"))) == 8  # main results untouched
+    ablation = Path(f"data/judge_outputs_with_reference/{JUDGE}_holistic.jsonl")
+    assert len(read_judge_records(ablation)) == 8
+    assert workspace.calls == 16  # different prompts, so nothing came from the cache
+    invoke("analyze", "--judge-outputs", "data/judge_outputs_with_reference",
+           "--reports-dir", "reports/with_reference")
+    report = Path("reports/with_reference/benchmark_summary.md").read_text(encoding="utf-8")
+    assert "8 judge records" in report
+
+
 # ---------------------------------------------------------------------------
 # generate and grade
 # ---------------------------------------------------------------------------

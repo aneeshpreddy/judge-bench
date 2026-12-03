@@ -1,6 +1,6 @@
 # judge-bench results
 
-Generated 2026-12-02 22:01 UTC from 10 prompts, 50 responses, 0 human grades and 184 judge records (180 used: the latest judgment per item).
+Generated 2026-12-03 14:37 UTC from 30 prompts, 50 responses, 0 human grades and 184 judge records (180 used: the latest judgment per item).
 
 > **Note:** No human grades yet, so every agreement metric (κ, ρ, F1, pairwise agreement) is —. Grade the responses with `judge-bench grade`.
 
